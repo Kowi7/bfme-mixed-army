@@ -1008,6 +1008,7 @@ static class FactionCombiner
         var nameDefs = new List<string[]>();   // id, faction 1, faction 2 (or AllMarker), side
         var sbPt = new StringBuilder();
         var sideMap = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
+        var comboArmies = new List<string[]>();   // combined faction, side of faction 1, side of faction 2
         foreach (var c in combos)
         {
             bool all = c[1] == AllMarker;
@@ -1059,6 +1060,7 @@ static class FactionCombiner
             string nameA = StrValue(str, "INI:" + c[0]) ?? c[0].Substring(7);
             string nameB = all ? "alle V\u00f6lker" : StrValue(str, "INI:" + c[1]) ?? c[1].Substring(7);
             nameDefs.Add(new[] { id, c[0], c[1], newSide });
+            if (armee2 && !all && primSide != null) comboArmies.Add(new[] { id, primSide, List(b, "Side").FirstOrDefault() });
             Pairs.Add(new[] { c[0], c[1], id });
             if (!armee2 || c[1] == BaseFactions.First(f => f != c[0]))
                 Log("  " + (armee2 ? StrValue(str, "INI:" + c[0]) + " + ...: " : nameA + " + " + nameB + ": ") + (heroes.Count - 1) + " Helden"
@@ -1072,6 +1074,7 @@ static class FactionCombiner
             if (!TemplateOrder.Contains(m.Groups[1].Value, StringComparer.OrdinalIgnoreCase)) TemplateOrder.Add(m.Groups[1].Value);
         if (armee2) Log("  " + Pairs.Count + " Kombinationen angelegt.");
         PropagateSides(idx, outFiles, sideMap);
+        if (armee2) AddComboArmies(idx, outFiles, comboArmies);
 
         // One language file per language that has a lotr.str (the patch ships all languages).
         // The game only loads "lang\<game language>*.big", the other files do no harm.
@@ -1174,6 +1177,44 @@ static class FactionCombiner
         }
         Log("  Side-Daten uebernommen: " + castles + " Burg-Eintraege, "
             + aibases + " KI-Basen, " + armies + " KI-Armeen, " + dozers + " KI-Bauherren (" + files + " Dateien).");
+    }
+
+    // Skirmish AI army per combined faction. Every AI player gets the ArmyDefinition of its side
+    // (ArmyDefinition = map keyed by side; it holds exactly one AIEconomyAssigment, a later one overwrites).
+    // Each combination gets a copy of the first faction's ArmyDefinition with "Side = <combined faction>" and
+    // the economy building of the second faction; the game.dat hook (GameDatPatcher, CAVE_ARMY) looks up the
+    // ArmyDefinition by the name of the player's template first, so a bot builds the second faction's economy
+    // building with that faction's builders. Normal factions have no such entry and are unchanged.
+    const string AiDataPath = @"data\ini\default\skirmishaidata.ini";
+    static void AddComboArmies(Dictionary<string, KeyValuePair<string, BigArchive.Entry>> idx, Dictionary<string, byte[]> outFiles, List<string[]> combos)
+    {
+        string text = Load(idx, outFiles, AiDataPath);
+        if (text == null || combos.Count == 0) return;
+        var rxSide = new Regex(@"^([ \t]*Side[ \t]*=[ \t]*)(\w+)", RegexOptions.Multiline);
+        var rxEco = new Regex(@"^[ \t]+AIEconomyAssigment[ \t]+\S+.*?^[ \t]+End[^\r\n]*\r?\n", RegexOptions.Multiline | RegexOptions.Singleline);
+        var armyBySide = new Dictionary<string, Match>(StringComparer.OrdinalIgnoreCase);
+        foreach (Match m in Regex.Matches(text, @"^ArmyDefinition[ \t]+(\S+).*?^End[^\r\n]*", RegexOptions.Multiline | RegexOptions.Singleline))
+        {
+            var sd = rxSide.Match(m.Value);
+            if (sd.Success && !armyBySide.ContainsKey(sd.Groups[2].Value)) armyBySide[sd.Groups[2].Value] = m;   // the game keeps the first one
+        }
+        var sb = new StringBuilder("\r\n; Army 2: skirmish AI army per combined faction (Kommandopunkte-Tool)\r\n");
+        int count = 0;
+        foreach (var c in combos)
+        {
+            Match a, b;
+            if (c[2] == null || !armyBySide.TryGetValue(c[1], out a) || !armyBySide.TryGetValue(c[2], out b)) continue;
+            var ea = rxEco.Match(a.Value); var eb = rxEco.Match(b.Value);
+            if (!ea.Success || !eb.Success) continue;
+            string army = a.Value.Substring(0, ea.Index) + eb.Value + a.Value.Substring(ea.Index + ea.Length);
+            army = Regex.Replace(army, @"^(ArmyDefinition[ \t]+)(\S+)", m => m.Groups[1].Value + m.Groups[2].Value + "_" + c[0]);
+            army = rxSide.Replace(army, m => m.Groups[1].Value + c[0], 1);
+            sb.Append(army).Append("\r\n\r\n");
+            count++;
+        }
+        if (count == 0) return;
+        outFiles[AiDataPath] = L1.GetBytes(text + sb);
+        Log("  KI: " + count + " Kombi-Armeen (Wirtschaftsgebaeude des zweiten Volks).");
     }
 
     static string Load(Dictionary<string, KeyValuePair<string, BigArchive.Entry>> idx, Dictionary<string, byte[]> outFiles, string path)
@@ -1305,8 +1346,11 @@ static class FactionCombiner
 //            -> hook at 0x83e276: "None" + the 6 factions instead; entry value = -5 * faction index
 //            (a valid handicap value, so it passes unchanged through menu, LAN and save games)
 //  0x6444be  resolves "Random" factions at game start (runs before the players are created)
-//            -> hook at 0x64459e: Army 1 + Army 2 -> combined faction (GameSlot::setPlayerTemplate 0x800e33),
+//            -> hook at 0x64459e: Army 1 + Army 2 -> combined faction (written directly into the slot),
 //               handicap always reset to 0 (slot: +0x18 faction, +0x20 handicap)
+//  0x6af9e5  Player::init(PlayerTemplate*) -> hook remembers the template per player index
+//  0x8e9839  AI player creation looks up the ArmyDefinition by side -> hook tries the template name first
+//            (skirmish AI army per combined faction, see FactionCombiner.AddComboArmies)
 // New code and tables are appended to the last (executable) PE section.
 static class GameDatPatcher
 {
@@ -1326,6 +1370,13 @@ static class GameDatPatcher
     const uint HookRand = 0x644546, RandSkip = 0x64455b, RandGo = 0x64454f;
     static readonly byte[] OrigList = { 0x80, 0xbe, 0x51, 0x01, 0x00, 0x00, 0x00, 0x74, 0x70 };
     static readonly byte[] OrigRand = { 0x80, 0xbe, 0x51, 0x01, 0x00, 0x00, 0x00, 0x74, 0x0c };
+    // Player::init(PlayerTemplate*) (0x6af9a0..): remember the template per player index (+0x54).
+    const uint HookPInit = 0x6af9e5, PInitBack = 0x6af9ea;
+    static readonly byte[] OrigPInit = { 0x8b, 0x45, 0x08, 0x3b, 0xc6 };   // mov eax,[ebp+8]; cmp eax,esi
+    // AI player creation (0x8e9823, edi = Player): ArmyDefinition lookup by side (0x81f474). The hook first
+    // looks up the template's name key (PlayerTemplate+0x10) in the ArmyDefinition map ([0xe0312c]+0xc, find 0x6888d4).
+    const uint HookArmy = 0x8e9839, ArmyBack = 0x8e9845, GArmyStore = 0xe0312c, FnArmyBySide = 0x81f474, FnKeyMapFind = 0x6888d4;
+    static readonly byte[] OrigArmy = { 0x8b, 0x0d, 0x2c, 0x31, 0xe0, 0x00, 0x50, 0xe8, 0x2f, 0x5c, 0xf3, 0xff };
 
     static string Md5(byte[] d)
     {
@@ -1490,6 +1541,28 @@ static class GameDatPatcher
         }
         code.AddRange(t);
 
+        // per-player template table (32 entries) and the two AI caves
+        while (code.Count % 16 != 0) code.Add(0);
+        uint ptab = here();
+        for (int k = 0; k < 32 * 4; k++) code.Add(0);
+        // CAVE_PINIT: ebx = Player, [ebp+8] = template (or null)
+        uint cavePInit = here();
+        emit(new byte[] { 0x8b, 0x45, 0x08, 0x51, 0x8b, 0x4b, 0x54, 0x83, 0xe1, 0x1f }); // mov eax,[ebp+8]; push ecx; mov ecx,[ebx+54]; and ecx,1f
+        emit(new byte[] { 0x89, 0x04, 0x8d }); u32(ptab);                                    // mov [ptab+ecx*4],eax
+        emit(new byte[] { 0x59, 0x3b, 0xc6 }); rel(0xe9, PInitBack);                         // pop ecx; cmp eax,esi; jmp back
+        // CAVE_ARMY: edi = Player, eax = &player side; result: eax = ArmyDefinition
+        uint caveArmy = here();
+        emit(new byte[] { 0x50, 0x8b, 0x47, 0x54, 0x83, 0xe0, 0x1f });                    // push eax; mov eax,[edi+54]; and eax,1f
+        emit(new byte[] { 0x8b, 0x04, 0x85 }); u32(ptab);                                    // mov eax,[ptab+eax*4]
+        emit(new byte[] { 0x85, 0xc0, 0x74, 0x00 }); int jz1 = code.Count - 1;              // test eax,eax; jz orig
+        emit(new byte[] { 0xff, 0x70, 0x10, 0x54, 0x8b, 0x0d }); u32(GArmyStore);           // push [eax+10]; push esp; mov ecx,[store]
+        emit(new byte[] { 0x83, 0xc1, 0x0c }); rel(0xe8, FnKeyMapFind);                     // add ecx,0c; call find
+        emit(new byte[] { 0x59, 0x85, 0xc0, 0x74, 0x00 }); int jz2 = code.Count - 1;        // pop ecx; test eax,eax; jz orig
+        emit(new byte[] { 0x8b, 0x40, 0x08, 0x59 }); rel(0xe9, ArmyBack);                   // mov eax,[eax+8]; pop ecx; jmp back
+        code[jz1] = (byte)(code.Count - (jz1 + 1)); code[jz2] = (byte)(code.Count - (jz2 + 1));
+        emit(new byte[] { 0x58, 0x8b, 0x0d }); u32(GArmyStore);                             // orig: pop eax; mov ecx,[store]
+        emit(new byte[] { 0x50 }); rel(0xe8, FnArmyBySide); rel(0xe9, ArmyBack);            // push eax; call; jmp back
+
         // --- append to the last section
         uint newRaw = cOff + Align((uint)code.Count, fileAlign);
         var outD = new byte[lRp + newRaw];
@@ -1504,6 +1577,8 @@ static class GameDatPatcher
         Hook(outD, HookStart, OrigStart, secVa + OffStart);
         Hook(outD, HookList, OrigList, secVa + OffList);
         Hook(outD, HookRand, OrigRand, secVa + OffRand);
+        Hook(outD, HookPInit, OrigPInit, cavePInit);
+        Hook(outD, HookArmy, OrigArmy, caveArmy);
 
         File.WriteAllBytes(gd, outD);
         log(outPath == null ? "  game.dat gepatcht (Sicherung: " + BackupName + ")." : "  game.dat erzeugt.");

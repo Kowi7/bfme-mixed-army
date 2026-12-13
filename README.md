@@ -6,8 +6,8 @@ Small Windows tool for **The Battle for Middle-earth II** (BFME2) with patch **B
 
 - **Army 2** – the Handicap column in the skirmish setup becomes an "Army 2" column.
   The second faction adds two of its builders; fortress, heroes and spellbook come from the first army.
-  **"All factions"** adds one builder of every faction. Bots can use it too, but they only use the builders
-  of their first faction.
+  **"All factions"** adds one builder of every faction. Bots can use Army 2 too: they build the base of
+  their first faction and use the second faction's builders for its economy building (farm, mine, ...).
 - **Unlimited fortresses** – removes the fortress limit introduced by patch 1.09.
 - **Troop limit** (command points) for the campaign, including the mission scripts.
   In skirmish the game already has the built-in rule "Command Point Factor".
@@ -69,8 +69,12 @@ Command line (no window): `--apply`, `--remove`, `--export TARGETDIR` with the o
   faction: objects carry a side and the skirmish AI only uses objects of its own side.
 - Templates sharing a side are not registered as playable, so the game would replace them with the first
   playable faction (Men). The start hook therefore writes the template into the slot directly.
-- Bots play their first faction; the skirmish AI knows only one builder type per side, so the extra
-  builders stay idle.
+- Bots build the base of their first faction. The skirmish AI army (`ArmyDefinition`) is looked up by
+  side and holds exactly one economy building, so every combination gets a copy of the first faction's
+  army with `Side = <combination>` and the second faction's economy building. A `game.dat` hook remembers
+  each player's template (`Player::init`) and looks up the army by the template name first when the AI
+  player is created; normal factions fall back to their side. "All factions" bots keep the first
+  faction's army, so their extra builders stay idle.
 - A small patch in `game.dat` fills the handicap list with the factions, hides the combinations from
   the army list and from "Random", and at game start turns Army 1 + Army 2 into the matching combination.
 
