@@ -1008,7 +1008,7 @@ static class FactionCombiner
         var nameDefs = new List<string[]>();   // id, faction 1, faction 2 (or AllMarker), side
         var sbPt = new StringBuilder();
         var sideMap = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
-        var comboArmies = new List<string[]>();   // combined faction, side of faction 1, side of faction 2
+        var comboArmies = new List<string[]>();   // combined faction, side of faction 1, sides of the other factions
         foreach (var c in combos)
         {
             bool all = c[1] == AllMarker;
@@ -1060,7 +1060,8 @@ static class FactionCombiner
             string nameA = StrValue(str, "INI:" + c[0]) ?? c[0].Substring(7);
             string nameB = all ? "alle V\u00f6lker" : StrValue(str, "INI:" + c[1]) ?? c[1].Substring(7);
             nameDefs.Add(new[] { id, c[0], c[1], newSide });
-            if (armee2 && !all && primSide != null) comboArmies.Add(new[] { id, primSide, List(b, "Side").FirstOrDefault() });
+            if (armee2 && primSide != null && bs.All(x => List(x, "Side").Any()))
+                comboArmies.Add(new[] { id, primSide }.Concat(bs.Select(x => List(x, "Side").First())).ToArray());
             Pairs.Add(new[] { c[0], c[1], id });
             if (!armee2 || c[1] == BaseFactions.First(f => f != c[0]))
                 Log("  " + (armee2 ? StrValue(str, "INI:" + c[0]) + " + ...: " : nameA + " + " + nameB + ": ") + (heroes.Count - 1) + " Helden"
@@ -1075,6 +1076,7 @@ static class FactionCombiner
         if (armee2) Log("  " + Pairs.Count + " Kombinationen angelegt.");
         PropagateSides(idx, outFiles, sideMap);
         if (armee2) AddComboArmies(idx, outFiles, comboArmies);
+        if (armee2) AddComboBases(idx, outFiles, comboArmies);
 
         // One language file per language that has a lotr.str (the patch ships all languages).
         // The game only loads "lang\<game language>*.big", the other files do no harm.
@@ -1185,6 +1187,11 @@ static class FactionCombiner
     // the economy building of the second faction; the game.dat hook (GameDatPatcher, CAVE_ARMY) looks up the
     // ArmyDefinition by the name of the player's template first, so a bot builds the second faction's economy
     // building with that faction's builders. Normal factions have no such entry and are unchanged.
+    // The army also gets the units of the other factions (ArmyMemberDefinition blocks); the army percentages are
+    // divided by the number of factions, so the bot recruits from the buildings of all of them. An "all factions"
+    // combination gets the economy building of the next faction (one economy building per army).
+    // OffensiveBuildings (StructureCreep) lists the other factions' buildings too, without the first faction's
+    // fortress, so a further fortress is built by another faction's builder (game.dat hook CAVE_DOZER).
     const string AiDataPath = @"data\ini\default\skirmishaidata.ini";
     static void AddComboArmies(Dictionary<string, KeyValuePair<string, BigArchive.Entry>> idx, Dictionary<string, byte[]> outFiles, List<string[]> combos)
     {
@@ -1200,13 +1207,41 @@ static class FactionCombiner
         }
         var sb = new StringBuilder("\r\n; Army 2: skirmish AI army per combined faction (Kommandopunkte-Tool)\r\n");
         int count = 0;
+        var rxMember = new Regex(@"^[ \t]+ArmyMemberDefinition[ \t]+\S+.*?^[ \t]+End[^\r\n]*\r?\n", RegexOptions.Multiline | RegexOptions.Singleline);
+        var rxPct = new Regex(@"^([ \t]*PercentageOfArmyPhase\d[ \t]*=[ \t]*)([0-9.]+)", RegexOptions.Multiline);
+        var rxOff = new Regex(@"^[ \t]*OffensiveBuildings[ \t]*=([^;\r\n]*)", RegexOptions.Multiline);
+        var inv = System.Globalization.CultureInfo.InvariantCulture;
         foreach (var c in combos)
         {
-            Match a, b;
-            if (c[2] == null || !armyBySide.TryGetValue(c[1], out a) || !armyBySide.TryGetValue(c[2], out b)) continue;
-            var ea = rxEco.Match(a.Value); var eb = rxEco.Match(b.Value);
+            Match a; var others = new List<Match>();
+            if (!armyBySide.TryGetValue(c[1], out a)) continue;
+            foreach (var side in c.Skip(2)) { Match o; if (armyBySide.TryGetValue(side, out o)) others.Add(o); }
+            if (others.Count != c.Length - 2 || others.Count == 0) continue;
+            var ea = rxEco.Match(a.Value); var eb = rxEco.Match(others[0].Value);
             if (!ea.Success || !eb.Success) continue;
-            string army = a.Value.Substring(0, ea.Index) + eb.Value + a.Value.Substring(ea.Index + ea.Length);
+            int parts = others.Count + 1;
+            Func<string, string> share = blk => rxPct.Replace(blk, m => m.Groups[1].Value
+                + (double.Parse(m.Groups[2].Value, inv) / parts).ToString("0.0##", inv));
+            var more = new StringBuilder();
+            for (int o = 0; o < others.Count; o++)
+                foreach (Match m in rxMember.Matches(others[o].Value))
+                    more.Append(share(Regex.Replace(m.Value, @"(ArmyMemberDefinition[ \t]+)(\S+)", x => x.Groups[1].Value + x.Groups[2].Value + "_KP" + (o + 2))));
+            string rest = rxMember.Replace(a.Value.Substring(ea.Index + ea.Length), m => share(m.Value));
+            var members = rxMember.Matches(rest);
+            int insertAt = members.Count > 0 ? members[members.Count - 1].Index + members[members.Count - 1].Length : 0;
+            rest = rest.Substring(0, insertAt) + "\r\n" + more + rest.Substring(insertAt);
+            string army = a.Value.Substring(0, ea.Index) + eb.Value + rest;
+            string offMore = string.Join(" ", others.Select(o => rxOff.Match(o.Value)).Where(m => m.Success).Select(m => m.Groups[1].Value.Trim()));
+            // The bot already starts with the first faction's fortress: leave it out when another faction brings
+            // one, so a further fortress (StructureCreep picks from this list) is another faction's.
+            if (offMore.Length > 0)
+                army = Regex.Replace(army, @"^([ \t]*OffensiveBuildings[ \t]*=)([^;\r\n]*?)[ \t]*(;[^\r\n]*)?(?=\r?$)", m =>
+                {
+                    var own = m.Groups[2].Value.Split(new[] { ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries).ToList();
+                    if (offMore.IndexOf("Fortress", StringComparison.OrdinalIgnoreCase) >= 0)
+                        own.RemoveAll(x => x.IndexOf("Fortress", StringComparison.OrdinalIgnoreCase) >= 0);
+                    return m.Groups[1].Value + " " + string.Join(" ", own.Concat(new[] { offMore })) + (m.Groups[3].Success ? " " + m.Groups[3].Value : "");
+                }, RegexOptions.Multiline);
             army = Regex.Replace(army, @"^(ArmyDefinition[ \t]+)(\S+)", m => m.Groups[1].Value + m.Groups[2].Value + "_" + c[0]);
             army = rxSide.Replace(army, m => m.Groups[1].Value + c[0], 1);
             sb.Append(army).Append("\r\n\r\n");
@@ -1214,7 +1249,231 @@ static class FactionCombiner
         }
         if (count == 0) return;
         outFiles[AiDataPath] = L1.GetBytes(text + sb);
-        Log("  KI: " + count + " Kombi-Armeen (Wirtschaftsgebaeude des zweiten Volks).");
+        Log("  KI: " + count + " Kombi-Armeen (Einheiten aller Voelker, Wirtschaftsgebaeude des zweiten Volks).");
+    }
+
+    // Skirmish AI base plans per combined faction. AIBase entries are a map keyed by side -> list of base maps
+    // (bases\<map>\<map>.bse); the game.dat hook (CAVE_BASE) looks up the list by the template name first, and
+    // the game picks one of the listed plans at random. Every combination gets mixed copies of the first
+    // faction's skirmish bases (several variants per base, different seeds). In a copy every production building
+    // and tower is the building of the same role of one of the combined factions. The production buildings the
+    // bot builds first (lowest phase, highest priority) go to one faction each, in an order that rotates with the
+    // variant (pair: variant 1 first faction first, variant 2 second faction first); all other production
+    // buildings and towers are a coin flip between the factions. The game.dat hook CAVE_DOZER lets the matching
+    // builder build them.
+    static readonly Dictionary<string, string[]> Producers = new Dictionary<string, string[]>(StringComparer.OrdinalIgnoreCase) {
+        { "Men", new[] { "GondorBarracks", "GondorArcherRange", "GondorStable" } },
+        { "Elves", new[] { "ElvenBarracks", "ElvenGreenPasture", "ElvenEntMoot" } },
+        { "Dwarves", new[] { "DwarfBarracks", "DwarvenArcheryRange", "DwarvenSiegeWorks" } },
+        { "Isengard", new[] { "IsengardUrukPit", "IsengardWargPit", "IsengardSiegeWorks" } },
+        { "Mordor", new[] { "MordorOrcPit", "MordorTrollCage", "MordorHaradrimPalace" } },
+        { "Wild", new[] { "GoblinCave", "WildSpiderPit", "GoblinFissure" } } };
+    static readonly Dictionary<string, string> Towers = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase) {
+        { "Men", "GondorBattleTower" }, { "Elves", "ElvenBattleTower" }, { "Dwarves", "DwarvenSentryTower" },
+        { "Isengard", "IsengardBattleTower" }, { "Mordor", "MordorBattleTower" }, { "Wild", "WildSentryTower" } };
+    const int BaseVariantsPair = 2, BaseVariantsAll = 4;
+
+    static void AddComboBases(Dictionary<string, KeyValuePair<string, BigArchive.Entry>> idx, Dictionary<string, byte[]> outFiles, List<string[]> combos)
+    {
+        string text = Load(idx, outFiles, AiDataPath);
+        if (text == null) return;
+        var basesBySide = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
+        foreach (Match m in Regex.Matches(text, @"^AIBase[ \t]+\S+(.*?)^End", RegexOptions.Multiline | RegexOptions.Singleline))
+        {
+            var sd = Regex.Match(m.Groups[1].Value, @"^[ \t]*Side[ \t]*=[ \t]*(\w+)", RegexOptions.Multiline);
+            var mp = Regex.Match(m.Groups[1].Value, @"^[ \t]*Map[ \t]*=[ \t]*""([^""]+)""", RegexOptions.Multiline);
+            if (!sd.Success || !mp.Success || !m.Groups[1].Value.Contains("\"<ANY>\"")) continue;
+            if (!basesBySide.ContainsKey(sd.Groups[1].Value)) basesBySide[sd.Groups[1].Value] = new List<string>();
+            if (!basesBySide[sd.Groups[1].Value].Contains(mp.Groups[1].Value)) basesBySide[sd.Groups[1].Value].Add(mp.Groups[1].Value);
+        }
+        var sb = new StringBuilder("\r\n; Army 2: AI base plans per combined faction (Kommandopunkte-Tool)\r\n");
+        int files = 0, swapped = 0, total = 0;
+        foreach (var c in combos)
+        {
+            List<string> maps;
+            var sides = c.Skip(1).ToList();
+            if (sides.Count < 2 || !basesBySide.TryGetValue(sides[0], out maps) || sides.Any(x => !Producers.ContainsKey(x) || !Towers.ContainsKey(x))) continue;
+            var prodOf = sides.Select(x => Producers[x]).ToList(); var towerOf = sides.Select(x => Towers[x]).ToList();
+            int nf = sides.Count, variants = nf == 2 ? BaseVariantsPair : BaseVariantsAll;
+            int k = 0, mi = 0;
+            foreach (var map in maps)
+            {
+                mi++;
+                string src = @"bases\" + map.ToLowerInvariant() + @"\" + map.ToLowerInvariant() + ".bse";
+                KeyValuePair<string, BigArchive.Entry> e;
+                if (!idx.TryGetValue(src, out e)) continue;
+                byte[] orig = BigArchive.ReadEntry(e.Key, e.Value);
+                for (int v = 0; v < variants; v++)
+                {
+                    string name = "KP " + c[0] + " " + (k + 1);
+                    int seed = 17, n = 0, all = 0;
+                    foreach (char ch in c[0] + "|" + map + "|" + v) seed = unchecked(seed * 31 + ch);
+                    var rnd = new Random(seed);
+                    var list = ReadCastleTemplates(orig);
+                    if (list == null) continue;
+                    var newName = new string[list.Count];
+                    Func<string, int> roleOf = t => Array.FindIndex(prodOf[0], x => string.Equals(x, t, StringComparison.OrdinalIgnoreCase));
+                    var prod = Enumerable.Range(0, list.Count).Where(i => roleOf(list[i].Item1) >= 0)
+                        .OrderBy(i => list[i].Item3).ThenByDescending(i => list[i].Item2).ThenBy(i => i).ToList();
+                    int rot = (v + (mi - 1) * variants) % nf;
+                    for (int i = 0; i < list.Count; i++)
+                    {
+                        int role = roleOf(list[i].Item1);
+                        bool tower = string.Equals(list[i].Item1, towerOf[0], StringComparison.OrdinalIgnoreCase);
+                        if (role < 0 && !tower) continue;
+                        all++;
+                        int rank = role >= 0 ? prod.IndexOf(i) : -1;
+                        int f = rank >= 0 && rank < nf ? (rank + rot) % nf : rnd.Next(nf);
+                        if (f == 0) continue;
+                        newName[i] = role >= 0 ? prodOf[f][role] : towerOf[f]; n++;
+                    }
+                    int at = 0;
+                    byte[] mapped = RenameObjects(orig, tmpl => newName[at++], name);
+                    if (mapped == null || n == 0) continue;
+                    k++;
+                    outFiles[@"bases\" + name.ToLowerInvariant() + @"\" + name.ToLowerInvariant() + ".bse"] = mapped;
+                    sb.Append("AIBase KPBase_" + c[0] + "_" + k + "\r\n\tSide = " + c[0] + "\r\n\tMap = \"" + name + "\"\r\n\tGameMapToUseOn = \"<ANY>\"\r\nEnd\r\n\r\n");
+                    files++; swapped += n; total += all;
+                }
+            }
+        }
+        if (files == 0) return;
+        outFiles[AiDataPath] = L1.GetBytes(text + sb);
+        Log("  KI: " + files + " gemischte Basis-Plaene (" + swapped + " von " + total + " Kasernen/Tuermen von anderen Voelkern).");
+    }
+
+    // Build list of a base map file: (template, priority, phase) per CastleTemplates entry in file order.
+    static List<Tuple<string, uint, uint>> ReadCastleTemplates(byte[] d)
+    {
+        if (d.Length < 8 || d[0] != 'C' || d[1] != 'k' || d[2] != 'M' || d[3] != 'p') return null;
+        int n = BitConverter.ToInt32(d, 4), p = 8; uint castle = 0xffffffff;
+        for (int i = 0; i < n; i++)
+        {
+            int l = d[p];
+            if (Encoding.ASCII.GetString(d, p + 1, l) == "CastleTemplates") castle = BitConverter.ToUInt32(d, p + 1 + l);
+            p += 1 + l + 4;
+        }
+        for (; p + 10 <= d.Length; p += 10 + BitConverter.ToInt32(d, p + 6))
+        {
+            if (BitConverter.ToUInt32(d, p) != castle) continue;
+            int q = p + 14, cnt = BitConverter.ToInt32(d, q); q += 4;
+            var list = new List<Tuple<string, uint, uint>>();
+            for (int i = 0; i < cnt; i++)
+            {
+                q += 2 + BitConverter.ToUInt16(d, q);
+                int l = BitConverter.ToUInt16(d, q); string tmpl = Encoding.ASCII.GetString(d, q + 2, l);
+                q += 2 + l + 16;
+                list.Add(Tuple.Create(tmpl, BitConverter.ToUInt32(d, q), BitConverter.ToUInt32(d, q + 4)));
+                q += 8;
+            }
+            return list;
+        }
+        return null;
+    }
+
+    // Rewrite the template names in a base map file (CkMp chunk format). The AI build list is the chunk
+    // CastleTemplates (int, int count, per entry: string, string template, x, y, z, angle, priority, phase, then
+    // 4 trailing bytes); ObjectsList (Object: x, y, z, angle, flags, template, properties) is the editor view and
+    // gets the same names. rename is called once per build list entry; objects follow in the same order.
+    // rename returns null to keep a name. Strings are ushort length + ASCII.
+    // The CastleTemplates chunk starts with the id of a name in the file's name table: the game attaches the
+    // build list to the AIBase whose Map has that name, so it is set to baseName (the new AIBase map name).
+    // The terrain chunks (HeightMapData, BlendTileData, ~1.2 MB) are left out: the game only reads
+    // CastleTemplates from base files (AIBaseStore reset 0x81f095, castle loader 0x72f8xx).
+    static byte[] RenameObjects(byte[] d, Func<string, string> rename, string baseName)
+    {
+        if (d.Length < 8 || d[0] != 'C' || d[1] != 'k' || d[2] != 'M' || d[3] != 'p') return null;
+        int n = BitConverter.ToInt32(d, 4), p = 8; uint objList = 0xffffffff, castle = 0xffffffff, heightMap = 0xffffffff, blendTiles = 0xffffffff;
+        var table = new List<KeyValuePair<string, uint>>();
+        for (int i = 0; i < n; i++)
+        {
+            int l = d[p]; string nm = Encoding.ASCII.GetString(d, p + 1, l); uint id = BitConverter.ToUInt32(d, p + 1 + l);
+            table.Add(new KeyValuePair<string, uint>(nm, id));
+            if (nm == "ObjectsList") objList = id;
+            if (nm == "CastleTemplates") castle = id;
+            if (nm == "HeightMapData") heightMap = id;
+            if (nm == "BlendTileData") blendTiles = id;
+            p += 1 + l + 4;
+        }
+        // first pass: decide the new names in build list order
+        var queue = new Dictionary<string, Queue<string>>(StringComparer.OrdinalIgnoreCase);
+        uint castleNameId = 0xffffffff;
+        for (int q0 = p; q0 + 10 <= d.Length; )
+        {
+            uint cid = BitConverter.ToUInt32(d, q0); int size = BitConverter.ToInt32(d, q0 + 6);
+            if (cid == castle)
+            {
+                castleNameId = BitConverter.ToUInt32(d, q0 + 10) >> 8;
+                int q = q0 + 10 + 4, cnt = BitConverter.ToInt32(d, q); q += 4;
+                for (int i = 0; i < cnt; i++)
+                {
+                    q += 2 + BitConverter.ToUInt16(d, q);
+                    int l = BitConverter.ToUInt16(d, q); string tmpl = Encoding.ASCII.GetString(d, q + 2, l);
+                    string nw = rename(tmpl) ?? tmpl;
+                    if (!queue.ContainsKey(tmpl)) queue[tmpl] = new Queue<string>();
+                    queue[tmpl].Enqueue(nw);
+                    q += 2 + l + 24;
+                }
+                if (q != q0 + 10 + size - 4) return null;
+            }
+            q0 += 10 + size;
+        }
+        if (queue.Count == 0) return null;
+
+        if (!table.Any(t => t.Value == castleNameId) || baseName.Length > 255) return null;
+        var outS = new MemoryStream();
+        outS.Write(d, 0, 4); outS.Write(BitConverter.GetBytes(n), 0, 4);
+        foreach (var t in table)
+        {
+            byte[] nb = Encoding.ASCII.GetBytes(t.Value == castleNameId ? baseName : t.Key);
+            outS.WriteByte((byte)nb.Length); outS.Write(nb, 0, nb.Length); outS.Write(BitConverter.GetBytes(t.Value), 0, 4);
+        }
+        var castleQueue = queue.ToDictionary(kv => kv.Key, kv => new Queue<string>(kv.Value), StringComparer.OrdinalIgnoreCase);
+        while (p + 10 <= d.Length)
+        {
+            uint cid = BitConverter.ToUInt32(d, p); int size = BitConverter.ToInt32(d, p + 6);
+            if (cid == castle)
+            {
+                var cb = new MemoryStream();
+                int r = p + 10, cnt = BitConverter.ToInt32(d, r + 4);
+                cb.Write(d, r, 8); r += 8;
+                for (int i = 0; i < cnt; i++)
+                {
+                    int l1 = BitConverter.ToUInt16(d, r); cb.Write(d, r, 2 + l1); r += 2 + l1;
+                    int l = BitConverter.ToUInt16(d, r); string tmpl = Encoding.ASCII.GetString(d, r + 2, l);
+                    byte[] nb = Encoding.ASCII.GetBytes(castleQueue[tmpl].Dequeue());
+                    cb.Write(BitConverter.GetBytes((ushort)nb.Length), 0, 2); cb.Write(nb, 0, nb.Length);
+                    cb.Write(d, r + 2 + l, 24); r += 2 + l + 24;
+                }
+                cb.Write(d, r, p + 10 + size - r);
+                outS.Write(d, p, 6); outS.Write(BitConverter.GetBytes((int)cb.Length), 0, 4); cb.WriteTo(outS);
+                p += 10 + size; continue;
+            }
+            if (cid == heightMap || cid == blendTiles) { p += 10 + size; continue; }   // terrain: not read for AI bases
+            if (cid != objList) { outS.Write(d, p, 10 + size); p += 10 + size; continue; }
+            var body = new MemoryStream();
+            int q = p + 10, end = q + size;
+            while (q < end)
+            {
+                int osz = BitConverter.ToInt32(d, q + 6), b = q + 10;
+                int l = BitConverter.ToUInt16(d, b + 20);
+                string tmpl = Encoding.ASCII.GetString(d, b + 22, l), nw = tmpl;
+                if (queue.ContainsKey(tmpl) && queue[tmpl].Count > 0) nw = queue[tmpl].Dequeue();
+                byte[] nb = Encoding.ASCII.GetBytes(nw);
+                body.Write(d, q, 6);                                            // chunk id + version
+                body.Write(BitConverter.GetBytes(osz - l + nb.Length), 0, 4);
+                body.Write(d, b, 20);
+                body.Write(BitConverter.GetBytes((ushort)nb.Length), 0, 2);
+                body.Write(nb, 0, nb.Length);
+                body.Write(d, b + 22 + l, osz - 22 - l);
+                q = b + osz;
+            }
+            if (q != end) return null;
+            outS.Write(d, p, 6); outS.Write(BitConverter.GetBytes((int)body.Length), 0, 4);
+            body.WriteTo(outS);
+            p = end;
+        }
+        return p == d.Length ? outS.ToArray() : null;
     }
 
     static string Load(Dictionary<string, KeyValuePair<string, BigArchive.Entry>> idx, Dictionary<string, byte[]> outFiles, string path)
@@ -1351,6 +1610,10 @@ static class FactionCombiner
 //  0x6af9e5  Player::init(PlayerTemplate*) -> hook remembers the template per player index
 //  0x8e9839  AI player creation looks up the ArmyDefinition by side -> hook tries the template name first
 //            (skirmish AI army per combined faction, see FactionCombiner.AddComboArmies)
+//  0x9ae29b  AI base selection looks up the AIBase list by side -> hook tries the template name first
+//            (mixed base plans per combined faction, see FactionCombiner.AddComboBases)
+//  0x8ecc75  AI task loop gives a building task the closest idle builder -> hook picks the closest idle
+//            builder that can build the task's building
 // New code and tables are appended to the last (executable) PE section.
 static class GameDatPatcher
 {
@@ -1377,6 +1640,16 @@ static class GameDatPatcher
     // looks up the template's name key (PlayerTemplate+0x10) in the ArmyDefinition map ([0xe0312c]+0xc, find 0x6888d4).
     const uint HookArmy = 0x8e9839, ArmyBack = 0x8e9845, GArmyStore = 0xe0312c, FnArmyBySide = 0x81f474, FnKeyMapFind = 0x6888d4;
     static readonly byte[] OrigArmy = { 0x8b, 0x0d, 0x2c, 0x31, 0xe0, 0x00, 0x50, 0xe8, 0x2f, 0x5c, 0xf3, 0xff };
+    // AI base selection (0x9ae29b): call AIBaseStore::getBasesForSide(&player side, list) (0x81e912, thiscall,
+    // map [0xe03124]+0x20). The call goes to CAVE_BASE, which tries the template name key first.
+    const uint HookBase = 0x9ae29b, FnBasesBySide = 0x81e912, FnBasesFound = 0x81e939, GBaseStore = 0xe03124;
+    // AI task loop (0x8ecc75, edi = task): a building task gets the closest idle builder of the player
+    // (AIDozerManager::findClosest 0x999870, thiscall: &pos, flag), no matter which faction it belongs to; the
+    // task check then fails if that builder cannot build the task's template, and the task is skipped. The call
+    // goes to CAVE_DOZER, which only considers builders that can build the template (BuildAssistant
+    // isPossibleToMakeUnit, vtable +0x64) and falls back to the original function.
+    const uint HookDozer = 0x8ecc75, FnClosestDozer = 0x999870, GThingFactory = 0xdff000, FnFindTemplate = 0x6d06ca;
+    const uint GGameLogic = 0xdfe78c, FnFindObject = 0x449dc5, FnTestStatus = 0x44e536, GBuildAssistant = 0xe027b8;
 
     static string Md5(byte[] d)
     {
@@ -1562,6 +1835,57 @@ static class GameDatPatcher
         code[jz1] = (byte)(code.Count - (jz1 + 1)); code[jz2] = (byte)(code.Count - (jz2 + 1));
         emit(new byte[] { 0x58, 0x8b, 0x0d }); u32(GArmyStore);                             // orig: pop eax; mov ecx,[store]
         emit(new byte[] { 0x50 }); rel(0xe8, FnArmyBySide); rel(0xe9, ArmyBack);            // push eax; call; jmp back
+        // CAVE_BASE (called instead of 0x81e912): [esp+4] = &player side (Player+0x58), [esp+8] = result list
+        uint caveBase = here();
+        emit(new byte[] { 0x8b, 0x44, 0x24, 0x04, 0x8b, 0x40, 0xfc, 0x83, 0xe0, 0x1f });   // mov eax,[esp+4]; mov eax,[eax-4] (Player+0x54); and eax,1f
+        emit(new byte[] { 0x8b, 0x04, 0x85 }); u32(ptab);                                    // mov eax,[ptab+eax*4]
+        emit(new byte[] { 0x85, 0xc0, 0x74, 0x00 }); int jb1 = code.Count - 1;              // test eax,eax; jz orig
+        emit(new byte[] { 0x51, 0xff, 0x70, 0x10, 0x54, 0x8b, 0x0d }); u32(GBaseStore);     // push ecx; push [eax+10]; push esp; mov ecx,[store]
+        emit(new byte[] { 0x83, 0xc1, 0x20 }); rel(0xe8, FnKeyMapFind);                     // add ecx,20; call find
+        emit(new byte[] { 0x5a, 0x59, 0x85, 0xc0, 0x74, 0x00 }); int jb2 = code.Count - 1;  // pop edx; pop ecx; test eax,eax; jz orig
+        emit(new byte[] { 0x55, 0x8b, 0xec, 0x57 }); rel(0xe9, FnBasesFound);               // push ebp; mov ebp,esp; push edi; jmp (edi = eax there)
+        code[jb1] = (byte)(code.Count - (jb1 + 1)); code[jb2] = (byte)(code.Count - (jb2 + 1));
+        rel(0xe9, FnBasesBySide);                                                           // orig: jmp getBasesForSide
+
+        // CAVE_DOZER (called instead of 0x999870): ecx = builder manager (+0 list of object ids), [esp+4] = &pos,
+        // [esp+8] = flag, edi = task (template name at +0xc). Returns the object id of the builder.
+        uint caveDozer = here();
+        var jFall = new List<int>(); var jNext = new List<int>();
+        Action<byte[], List<int>> j32 = (op, lst) => { emit(op); lst.Add(code.Count); u32(0); };
+        emit(new byte[] { 0x55, 0x8b, 0xec, 0x83, 0xec, 0x10, 0x53, 0x56, 0x57 });        // push ebp; mov ebp,esp; sub esp,10; push ebx/esi/edi
+        emit(new byte[] { 0x89, 0x4d, 0xfc, 0x8d, 0x47, 0x0c, 0x50, 0x8b, 0x0d }); u32(GThingFactory); // mov [ebp-4],ecx; lea eax,[edi+c]; push eax; mov ecx,[factory]
+        rel(0xe8, FnFindTemplate);                                                          // call findTemplate(&name)
+        emit(new byte[] { 0x85, 0xc0 }); j32(new byte[] { 0x0f, 0x84 }, jFall);            // test eax,eax; jz fallback
+        emit(new byte[] { 0x89, 0x45, 0xf8, 0x83, 0x65, 0xf4, 0x00 });                     // mov [ebp-8],eax; and [ebp-c],0
+        emit(new byte[] { 0xc7, 0x45, 0xf0 }); u32(0x7f7fffff);                            // mov [ebp-10],FLT_MAX
+        emit(new byte[] { 0x8b, 0x4d, 0xfc, 0x8b, 0x19, 0x8b, 0x33 });                     // mov ecx,[ebp-4]; mov ebx,[ecx]; mov esi,[ebx]
+        int dLoop = code.Count;
+        var jDone = new List<int>();
+        emit(new byte[] { 0x3b, 0xf3 }); j32(new byte[] { 0x0f, 0x84 }, jDone);            // cmp esi,ebx; je done
+        emit(new byte[] { 0xff, 0x76, 0x08, 0x8b, 0x0d }); u32(GGameLogic);                // push [esi+8]; mov ecx,[logic]
+        rel(0xe8, FnFindObject);                                                            // call findObjectByID
+        emit(new byte[] { 0x85, 0xc0 }); j32(new byte[] { 0x0f, 0x84 }, jNext);            // test eax,eax; jz next
+        emit(new byte[] { 0x8b, 0xf8, 0x8b, 0x8f, 0x58, 0x02, 0, 0, 0x8b, 0x01 });         // mov edi,eax; mov ecx,[edi+258]; mov eax,[ecx]
+        emit(new byte[] { 0xff, 0x90, 0x74, 0x01, 0, 0, 0x8b, 0x10, 0x8b, 0xc8, 0xff, 0x52, 0x20 }); // call [eax+174]; mov edx,[eax]; mov ecx,eax; call [edx+20]
+        emit(new byte[] { 0x84, 0xc0 }); j32(new byte[] { 0x0f, 0x85 }, jNext);            // test al,al; jnz next (busy)
+        emit(new byte[] { 0x6a, 0x5a, 0x8b, 0xcf }); rel(0xe8, FnTestStatus);              // push 5a; mov ecx,edi; call testStatus
+        emit(new byte[] { 0x84, 0xc0, 0x74, 0x0a, 0x80, 0x7d, 0x0c, 0x00 }); j32(new byte[] { 0x0f, 0x84 }, jNext); // test al,al; jz ok; cmp byte [ebp+c],0; je next
+        emit(new byte[] { 0x6a, 0xff, 0xff, 0x75, 0xf8, 0x57, 0x8b, 0x0d }); u32(GBuildAssistant); // ok: push -1; push [ebp-8]; push edi; mov ecx,[assistant]
+        emit(new byte[] { 0x8b, 0x01, 0xff, 0x50, 0x64, 0x84, 0xc0 }); j32(new byte[] { 0x0f, 0x84 }, jNext); // mov eax,[ecx]; call [eax+64]; test al,al; jz next
+        emit(new byte[] { 0x8b, 0x45, 0x08, 0xf3, 0x0f, 0x10, 0x00, 0xf3, 0x0f, 0x5c, 0x47, 0x38 }); // mov eax,[ebp+8]; movss xmm0,[eax]; subss xmm0,[edi+38]
+        emit(new byte[] { 0xf3, 0x0f, 0x10, 0x48, 0x04, 0xf3, 0x0f, 0x5c, 0x4f, 0x3c });   // movss xmm1,[eax+4]; subss xmm1,[edi+3c]
+        emit(new byte[] { 0xf3, 0x0f, 0x59, 0xc0, 0xf3, 0x0f, 0x59, 0xc9, 0xf3, 0x0f, 0x58, 0xc1 }); // mulss; mulss; addss xmm0,xmm1
+        emit(new byte[] { 0x0f, 0x2f, 0x45, 0xf0 }); j32(new byte[] { 0x0f, 0x83 }, jNext); // comiss xmm0,[ebp-10]; jae next
+        emit(new byte[] { 0xf3, 0x0f, 0x11, 0x45, 0xf0, 0x8b, 0x46, 0x08, 0x89, 0x45, 0xf4 }); // movss [ebp-10],xmm0; mov eax,[esi+8]; mov [ebp-c],eax
+        int dNext = code.Count;
+        emit(new byte[] { 0x8b, 0x36, 0xe9 }); u32((uint)(dLoop - (code.Count + 4)));     // next: mov esi,[esi]; jmp loop
+        int dDone = code.Count;
+        emit(new byte[] { 0x8b, 0x45, 0xf4, 0x85, 0xc0 }); j32(new byte[] { 0x0f, 0x84 }, jFall); // done: mov eax,[ebp-c]; test eax,eax; jz fallback
+        emit(new byte[] { 0x5f, 0x5e, 0x5b, 0xc9, 0xc2, 0x08, 0x00 });                     // pop edi/esi/ebx; leave; ret 8
+        int dFall = code.Count;
+        emit(new byte[] { 0x5f, 0x5e, 0x5b, 0x8b, 0x4d, 0xfc, 0xc9 }); rel(0xe9, FnClosestDozer); // fallback: pop; mov ecx,[ebp-4]; leave; jmp original
+        Action<List<int>, int> fix = (lst, target) => { foreach (int at in lst) { var b = BitConverter.GetBytes(target - (at + 4)); for (int k = 0; k < 4; k++) code[at + k] = b[k]; } };
+        fix(jFall, dFall); fix(jNext, dNext); fix(jDone, dDone);
 
         // --- append to the last section
         uint newRaw = cOff + Align((uint)code.Count, fileAlign);
@@ -1579,6 +1903,8 @@ static class GameDatPatcher
         Hook(outD, HookRand, OrigRand, secVa + OffRand);
         Hook(outD, HookPInit, OrigPInit, cavePInit);
         Hook(outD, HookArmy, OrigArmy, caveArmy);
+        HookCall(outD, HookBase, FnBasesBySide, caveBase);
+        HookCall(outD, HookDozer, FnClosestDozer, caveDozer);
 
         File.WriteAllBytes(gd, outD);
         log(outPath == null ? "  game.dat gepatcht (Sicherung: " + BackupName + ")." : "  game.dat erzeugt.");
@@ -1592,6 +1918,13 @@ static class GameDatPatcher
         d[o] = 0xe9;
         PutU32(d, o + 1, target - (va + 5));
         for (int i = 5; i < orig.Length; i++) d[o + i] = 0x90;
+    }
+
+    static void HookCall(byte[] d, uint va, uint origTarget, uint target)
+    {
+        int o = VaToOff(d, va);
+        if (d[o] != 0xe8 || BitConverter.ToUInt32(d, o + 1) != origTarget - (va + 5)) throw new Exception("game.dat: unerwartete Bytes bei 0x" + va.ToString("x"));
+        PutU32(d, o + 1, target - (va + 5));
     }
 
     static int VaToOff(byte[] d, uint va)
