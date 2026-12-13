@@ -1,16 +1,16 @@
-// SuM2 Mod-Tool (lokal)
-// Fenster-Programm fuer Schlacht um Mittelerde 2 (Patch BT2DC 1.09 v3.1):
-//  - Truppenlimit (Kommandopunkte) in gamedata.ini und in den Kampagnen-Missionsskripten
-//  - Festungen unbegrenzt
-//  - Spalte "Armee 2" im Gefecht (statt Handicap): zweites Volk bringt zwei eigene Bauherren mit,
-//    "Alle Voelker" je einen Bauherrn von jedem Volk
-// Die Spieldaten landen in einem eigenen Override-Archiv "!!!_Kommandopunkte.big" plus Sprachdateien in lang\.
-// Fuer "Armee 2" wird zusaetzlich game.dat gepatcht (nur die bekannte Version des 1.09 Singleplayer Addons;
-// Sicherung als game.dat.kp-original). "Original wiederherstellen" stellt alles wieder her.
+// BFME - Mixed Army (SuM2 mod tool, local)
+// Windows tool for The Battle for Middle-earth II (patch BT2DC 1.09 v3.1):
+//  - Troop limit (command points) in gamedata.ini and in the campaign mission scripts
+//  - Unlimited fortresses
+//  - "Army 2" column in skirmish (replaces Handicap): the second faction adds two of its builders,
+//    "All factions" adds one builder of every faction
+// Game data goes into a separate override archive "!!!_Kommandopunkte.big" plus language files in lang\.
+// For "Army 2" game.dat is patched as well (only the known 1.09 Singleplayer Addon version;
+// backup as game.dat.kp-original). "Restore original" undoes everything.
 //
-// Kommandozeile (ohne Fenster):  --apply [--dir PFAD] [--start N] [--max N] [--ai] [--forts] [--combos] [--no-troops]
-//                                --remove [--dir PFAD]
-//                                --export ZIELORDNER [gleiche Optionen wie --apply]  (Dateien fuer Workshop, Spielordner bleibt unveraendert)
+// Command line (no window):  --apply [--dir PATH] [--start N] [--max N] [--ai] [--forts] [--combos] [--no-troops]
+//                            --remove [--dir PATH]
+//                            --export TARGETDIR [same options as --apply]  (files for the workshop, game folder stays untouched)
 
 using System;
 using System.Collections.Generic;
@@ -64,7 +64,7 @@ class ModOptions
 static class Program
 {
     public const string ModFile = "!!!_Kommandopunkte.big";
-    // Im lang-Ordner gewinnt die alphabetisch LETZTE Datei -> "zzz" statt "!!!"
+    // In the lang folder the alphabetically LAST file wins -> "zzz" instead of "!!!"
     public const string LangModSuffix = "zzz_Kommandopunkte.big";
 
     [STAThread]
@@ -109,7 +109,7 @@ static class Program
     }
 }
 
-// ---------- Logik ----------
+// ---------- Logic ----------
 
 static class Patcher
 {
@@ -137,7 +137,7 @@ static class Patcher
         return false;
     }
 
-    // Gespeicherte Einstellungen der aktuell installierten Aenderung (null = nichts installiert)
+    // Saved settings of the currently installed changes (null = nothing installed)
     public static ModOptions ReadInstalled(string dir)
     {
         string p = Path.Combine(dir, Program.ModFile);
@@ -146,7 +146,7 @@ static class Patcher
         {
             var d = BigArchive.ReadEntry(p, SettingsPath);
             if (d != null) return ModOptions.Parse(Latin1.GetString(d));
-            // aeltere Version ohne Einstellungsdatei: Werte aus gamedata.ini lesen
+            // older version without settings file: read values from gamedata.ini
             var ini = BigArchive.ReadEntry(p, IniPath);
             var o = new ModOptions { Forts = false, Combos = false };
             if (ini != null)
@@ -177,8 +177,8 @@ static class Patcher
         else log("Es war nichts installiert.");
     }
 
-    // export != null: nichts im Spielordner aendern, sondern die fertigen Dateien in diesen Ordner schreiben
-    // (Aufbau wie im Spielordner, z.B. fuer einen Workshop-Eintrag im BFME-Launcher).
+    // export != null: do not touch the game folder, write the finished files into this folder instead
+    // (same layout as the game folder, e.g. for a workshop entry in the BFME launcher).
     public static void Apply(string dir, ModOptions o, Action<string> log, string export = null)
     {
         if (!o.Troops && !o.Forts && !o.Combos)
@@ -200,7 +200,7 @@ static class Patcher
         }
         string modPath = Path.Combine(target, Program.ModFile);
 
-        // Ladereihenfolge: die Engine nimmt jede Datei aus dem alphabetisch ersten .big-Archiv
+        // Load order: the engine takes every file from the alphabetically first .big archive
         var bigs = Directory.GetFiles(dir, "*.big")
             .Where(f => !string.Equals(Path.GetFileName(f), Program.ModFile, StringComparison.OrdinalIgnoreCase))
             .OrderBy(f => Path.GetFileName(f).ToLowerInvariant(), StringComparer.Ordinal)
@@ -239,7 +239,7 @@ static class Patcher
             outFiles[IniPath] = Latin1.GetBytes(ini);
             log("  Start " + o.Start + " / Maximum " + o.Max + (o.Ai ? " (auch KI)" : ""));
 
-            // Missionsskripte (OVERRIDE_PLAYER_COMMAND_POINTS) ueberschreiben die gamedata.ini in der Kampagne
+            // Mission scripts (OVERRIDE_PLAYER_COMMAND_POINTS) override gamedata.ini in the campaign
             log("Durchsuche Missions-Maps...");
             int mapsChanged = 0, actions = 0;
             foreach (var kv in fullIndex.Where(k => k.Key.EndsWith(".map", StringComparison.OrdinalIgnoreCase)).OrderBy(k => k.Key))
@@ -255,7 +255,7 @@ static class Patcher
 
         if (o.Forts)
         {
-            // Im Original-SuM2 gibt es kein Festungs-Limit; Patch 1.09 hat es eingefuehrt (3, spaeter 2).
+            // Original BFME2 has no fortress limit; patch 1.09 introduced it (3, later 2).
             var rxObj = new Regex(@"^[ \t]*(?:Object|ChildObject|ObjectReskin)[ \t]+(\S+)", RegexOptions.Multiline | RegexOptions.IgnoreCase);
             var rxMax = new Regex(@"^([ \t]*)MaxSimultaneousOfType[ \t]*=[^\r\n]*", RegexOptions.Multiline | RegexOptions.IgnoreCase);
             int forts = 0;
@@ -313,33 +313,33 @@ static class Patcher
             files.AddRange(Directory.GetFiles(Path.Combine(export, "lang"), "*_Kommandopunkte.big").Select(f => "lang\\" + Path.GetFileName(f)));
         if (File.Exists(Path.Combine(export, "game.dat"))) files.Add("game.dat");
         var sb = new StringBuilder();
-        sb.AppendLine("SuM2 Mod-Tool - Workshop-Dateien");
-        sb.AppendLine("Erzeugt: " + DateTime.Now.ToString("yyyy-MM-dd HH:mm"));
-        sb.AppendLine("Inhalt: " + string.Join(", ", new[] {
-            o.Troops ? "Truppenlimit " + o.Start + "/" + o.Max + (o.Ai ? " (auch KI)" : "") : null,
-            o.Forts ? "Festungen unbegrenzt" : null,
-            o.Combos ? "Armee 2" : null }.Where(x => x != null)));
+        sb.AppendLine("BFME - Mixed Army - workshop files");
+        sb.AppendLine("Created: " + DateTime.Now.ToString("yyyy-MM-dd HH:mm"));
+        sb.AppendLine("Contents: " + string.Join(", ", new[] {
+            o.Troops ? "troop limit " + o.Start + "/" + o.Max + (o.Ai ? " (AI too)" : "") : null,
+            o.Forts ? "unlimited fortresses" : null,
+            o.Combos ? "Army 2" : null }.Where(x => x != null)));
         sb.AppendLine();
-        sb.AppendLine("Dateien (Pfad relativ zum Spielordner, MD5, Groesse):");
+        sb.AppendLine("Files (path relative to the game folder, MD5, size):");
         foreach (var f in files)
         {
             string full = Path.Combine(export, f);
             string md5;
             using (var m = System.Security.Cryptography.MD5.Create()) using (var st = File.OpenRead(full))
                 md5 = BitConverter.ToString(m.ComputeHash(st)).Replace("-", "").ToLowerInvariant();
-            string lang = f.StartsWith("lang\\", StringComparison.OrdinalIgnoreCase) ? "  (nur fuer diese Spielsprache)" : "";
-            sb.AppendLine("  " + f + "   " + md5 + "   " + new FileInfo(full).Length + " Bytes" + lang);
+            string lang = f.StartsWith("lang\\", StringComparison.OrdinalIgnoreCase) ? "  (only loaded for this game language)" : "";
+            sb.AppendLine("  " + f + "   " + md5 + "   " + new FileInfo(full).Length + " bytes" + lang);
             log("  " + f);
         }
         sb.AppendLine();
-        sb.AppendLine("Hinweise:");
-        sb.AppendLine("- Gebaut fuer Patch BT2DC 1.09 v3.1 mit dem 1.09 Singleplayer Addon (game.dat MD5 c05b449bac520862a259b62fe0ae0b2f).");
+        sb.AppendLine("Notes:");
+        sb.AppendLine("- Built for patch BT2DC 1.09 v3.1 with the 1.09 Singleplayer Addon (game.dat MD5 c05b449bac520862a259b62fe0ae0b2f).");
         if (files.Contains("game.dat"))
-            sb.AppendLine("- game.dat enthaelt das Singleplayer Addon bereits; das Addon nicht zusaetzlich aktivieren (beide ersetzen game.dat).");
-        sb.AppendLine("- Nach einem Patch-Update neu exportieren, sonst werden neuere Werte mit alten ueberschrieben.");
-        sb.AppendLine("- Alle Mitspieler im Mehrspieler brauchen dieselben Dateien.");
-        File.WriteAllText(Path.Combine(export, "LIESMICH.txt"), sb.ToString(), Encoding.UTF8);
-        log("Export fertig: " + export + " (Details in LIESMICH.txt)");
+            sb.AppendLine("- game.dat already contains the Singleplayer Addon; do not activate the addon as well (both replace game.dat).");
+        sb.AppendLine("- Export again after a patch update, otherwise newer values get overwritten with old ones.");
+        sb.AppendLine("- In multiplayer all players need the same files.");
+        File.WriteAllText(Path.Combine(export, "README.txt"), sb.ToString(), Encoding.UTF8);
+        log("Export fertig: " + export + " (Details in README.txt)");
     }
 
     static void DeleteLangMods(string dir)
@@ -388,7 +388,7 @@ static class Patcher
     }
 }
 
-// ---------- Fenster ----------
+// ---------- Window ----------
 
 class MainForm : Form
 {
@@ -588,7 +588,7 @@ class MainForm : Form
     }
 }
 
-// ---------- .big-Archive (BIGF/BIG4) ----------
+// ---------- .big archives (BIGF/BIG4) ----------
 
 static class BigArchive
 {
@@ -641,9 +641,9 @@ static class BigArchive
             if (fs.Length < 16) return null;
             string magic = Encoding.ASCII.GetString(br.ReadBytes(4));
             if (magic != "BIGF" && magic != "BIG4") return null;
-            br.ReadUInt32(); // Archivgroesse (LE)
+            br.ReadUInt32(); // archive size (LE)
             uint count = BE(br.ReadBytes(4));
-            br.ReadBytes(4); // Header-Groesse
+            br.ReadBytes(4); // header size
             for (uint i = 0; i < count; i++)
             {
                 uint off = BE(br.ReadBytes(4));
@@ -669,7 +669,7 @@ static class BigArchive
         var names = files.Keys.ToList();
         int headerSize = 16;
         foreach (var n in names) headerSize += 8 + enc.GetByteCount(n) + 1;
-        headerSize += 8; // "L253" + Padding wie bei EA-Archiven
+        headerSize += 8; // "L253" + padding like EA archives
         long total = headerSize + files.Values.Sum(v => (long)v.Length);
 
         string tmp = path + ".tmp";
@@ -705,7 +705,7 @@ static class BigArchive
     static byte[] ToBE(uint v) { return new[] { (byte)(v >> 24), (byte)(v >> 16), (byte)(v >> 8), (byte)v }; }
 }
 
-// ---------- RefPack-Dekompression (EA-Kompression in .big-Dateien) ----------
+// ---------- RefPack decompression (EA compression in .big files) ----------
 
 static class RefPack
 {
@@ -759,10 +759,10 @@ static class RefPack
     }
 }
 
-// ---------- Map-Skripte (.map, Format "CkMp") ----------
-// Sucht ScriptAction-Chunks "OVERRIDE_PLAYER_COMMAND_POINTS" (Parameter: Spieler, aktuelle CP, maximale CP)
-// und erhoeht die Werte fuer den menschlichen Spieler (optional auch fuer KI-Spieler). Aendert nur Zahlen
-// an Ort und Stelle, die Dateigroesse/Chunk-Struktur bleibt identisch.
+// ---------- Map scripts (.map, format "CkMp") ----------
+// Finds ScriptAction chunks "OVERRIDE_PLAYER_COMMAND_POINTS" (parameters: player, current CP, maximum CP)
+// and raises the values for the human player (optionally for AI players too). Only changes numbers
+// in place, file size and chunk structure stay identical.
 
 static class MapPatcher
 {
@@ -794,22 +794,22 @@ static class MapPatcher
                 if (ver < 1 || ver > 5 || size < 20 || size > 5000 || p + 10 + size > d.Length) continue;
                 int b = p + 10;
                 if ((U32(d, b + 4) >> 8) != oid) continue;
-                if (U32(d, b + 8) != 3) continue;          // 3 Parameter
+                if (U32(d, b + 8) != 3) continue;          // 3 parameters
                 int q = b + 12;
-                // Parameter 1: Spieler (Typ, int, real, string)
+                // Parameter 1: player (type, int, real, string)
                 int len = d[q + 12] | d[q + 13] << 8;
                 if (q + 14 + len > b + size) continue;
                 string player = enc.GetString(d, q + 14, len);
                 q += 14 + len;
-                // Parameter 2: aktuelle CP (int)
+                // Parameter 2: current CP (int)
                 if (U32(d, q) != 0) continue;
                 int posStart = q + 4;
                 len = d[q + 12] | d[q + 13] << 8; q += 14 + len;
-                // Parameter 3: maximale CP (int)
+                // Parameter 3: maximum CP (int)
                 if (U32(d, q) != 0) continue;
                 int posMax = q + 4;
 
-                // "<Local Player>" = der menschliche Spieler (z.B. Lorien, Fornost, Duesterwald)
+                // "<Local Player>" = the human player (e.g. Lorien, Fornost, Mirkwood)
                 bool isHuman = humans.Contains(player) || player == "<Local Player>";
                 if (!isHuman && !includeAi) continue;
                 int oldS = (int)U32(d, posStart), oldM = (int)U32(d, posMax);
@@ -841,7 +841,7 @@ static class MapPatcher
         return t;
     }
 
-    // Spieler-Dicts im SidesList: Eintrag "playerName" (String) + "playerIsHuman" (Bool) im selben Dict.
+    // Player dicts in the SidesList: entry "playerName" (string) + "playerIsHuman" (bool) in the same dict.
     static HashSet<string> HumanPlayers(byte[] d, int p0, Dictionary<uint, string> t, Dictionary<string, uint> rev)
     {
         var res = new HashSet<string>();
@@ -884,10 +884,10 @@ static class MapPatcher
     static void W32(byte[] d, int p, uint v) { d[p] = (byte)v; d[p + 1] = (byte)(v >> 8); d[p + 2] = (byte)(v >> 16); d[p + 3] = (byte)(v >> 24); }
 }
 
-// ---------- Kombinierte Voelker fuer das Gefecht ----------
-// Erzeugt zusaetzliche PlayerTemplates (z.B. "Mordor + Orks"): Festung + Zauberbuch + KI des ersten Volkes,
-// Baumeister beider Voelker, Helden beider Voelker. Die Festungs-Heldenmenues werden auf bis zu 11 Slots erweitert
-// (so wie es die Kampagne bei Bruchtal selbst macht). Die normalen Voelker bleiben unveraendert.
+// ---------- Combined factions for skirmish ----------
+// Creates additional PlayerTemplates (e.g. "Mordor + Goblins"): fortress + spellbook + AI of the first faction,
+// builders and heroes of both factions. The fortress hero menus are extended to up to 11 slots
+// (like the campaign does itself for Rivendell). The regular factions stay unchanged.
 
 static class FactionCombiner
 {
@@ -905,12 +905,12 @@ static class FactionCombiner
         new[] { "FactionMen",      "FactionDwarves" },
         new[] { "FactionElves",    "FactionDwarves" },
     };
-    // Spass-Variante fuer Armee 2: je ein Bauherr von allen Voelkern
+    // Fun variant for Army 2: one builder of every faction
     public const string AllMarker = "*ALLE*";
     public static readonly string[] BaseFactions = { "FactionMen", "FactionElves", "FactionDwarves", "FactionIsengard", "FactionMordor", "FactionWild" };
 
-    // Ergebnis fuer den game.dat-Patch: Reihenfolge aller PlayerTemplates (= Index im Spiel)
-    // und die Paare (erstes Volk, zweites Volk, Kombi-Volk).
+    // Result for the game.dat patch: order of all PlayerTemplates (= index in the game)
+    // and the pairs (first faction, second faction, combined faction).
     public static List<string> TemplateOrder = new List<string>();
     public static List<string[]> Pairs = new List<string[]>();
     static readonly Dictionary<string, string> FortressSet = new Dictionary<string, string> {
@@ -918,14 +918,14 @@ static class FactionCombiner
         { "FactionDwarves", "DwarvenFortressCommandSet" }, { "FactionIsengard", "IsengardFortressCommandSet" },
         { "FactionMordor", "MordorFortressCommandSet" }, { "FactionWild", "WildFortressCommandSet" } };
 
-    // Rueckgabe: zusaetzliche Sprach-Archive (Pfad -> lotr.str-Inhalt)
+    // Returns: additional language archives (path -> lotr.str content)
     public static Dictionary<string, byte[]> Build(string dir,
         Dictionary<string, KeyValuePair<string, BigArchive.Entry>> idx, Dictionary<string, byte[]> outFiles, Action<string> log, bool armee2)
     {
         Log = log ?? (s => { });
         TemplateOrder = new List<string>(); Pairs = new List<string[]>();
-        // Armee-2-Modus: alle geordneten Paare (erstes Volk stellt Festung/Helden/KI), unsichtbar in der Armee-Liste.
-        // Sonst: die 6 klassischen Kombis als eigene Eintraege in der Armee-Liste.
+        // Army 2 mode: all ordered pairs (first faction provides fortress/heroes/AI), hidden from the army list.
+        // Otherwise: the 6 classic combos as separate entries in the army list.
         var combos = armee2
             ? BaseFactions.SelectMany(x => BaseFactions.Where(y => y != x).Select(y => new[] { x, y })
                   .Concat(new[] { new[] { x, AllMarker } })).ToArray()
@@ -934,7 +934,7 @@ static class FactionCombiner
         string pt = Load(idx, outFiles, PtPath), cs = Load(idx, outFiles, CsPath);
         if (pt == null || cs == null) { Log("  playertemplate.ini/commandset.ini nicht gefunden - uebersprungen."); return langOut; }
 
-        // 1) Heldenmenues der Festungen erweitern
+        // 1) Extend the fortress hero menus
         var slots = new Dictionary<string, int>();
         foreach (var kv in FortressSet)
         {
@@ -943,11 +943,11 @@ static class FactionCombiner
             slots[kv.Key] = n;
         }
 
-        // 2) Namen aus der Sprachdatei
+        // 2) Names from the language file
         string langPrefix; string strFileBig;
         byte[] str = FindStr(dir, out langPrefix, out strFileBig);
 
-        var nameDefs = new List<string[]>();   // id, Volk 1, Volk 2 (oder AllMarker), Side
+        var nameDefs = new List<string[]>();   // id, faction 1, faction 2 (or AllMarker), side
         var sbPt = new StringBuilder();
         var sideMap = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
         foreach (var c in combos)
@@ -975,19 +975,19 @@ static class FactionCombiner
             t = SetKey(t, "InitialUpgrades", string.Join(" ", new[] { a }.Concat(bs).SelectMany(x => List(x, "InitialUpgrades")).Distinct()));
             t = SetKey(t, "IntrinsicSciencesMP", string.Join(" ", new[] { a }.Concat(bs).SelectMany(x => List(x, "IntrinsicSciencesMP")).Distinct()));
             t = SetKey(t, "DisplayName", "INI:" + id);
-            // Eigene Side: Die Gefechtsauswahl (game.dat 0x8474c7) fuehrt pro Side nur EINEN Eintrag
-            // und zeigt ihn nur, wenn es den Text "SIDE:<Side>" gibt.
+            // Own side: the old skirmish list (game.dat 0x8474c7) keeps only ONE entry per side
+            // and shows it only if a "SIDE:<Side>" string exists.
             string newSide = id.Substring("Faction".Length);
             string primSide = List(a, "Side").FirstOrDefault();
             t = SetKey(t, "Side", newSide);
-            // Ausblenden aus der Armee-Liste passiert per game.dat-Patch (PlayableSide = No wuerde das Spiel
-            // beim Spielstart auf das erste spielbare Volk zurueckfallen lassen).
+            // Hiding from the army list is done by the game.dat patch (PlayableSide = No would make the game
+            // fall back to the first playable faction at game start).
             if (primSide != null)
             {
                 if (!sideMap.ContainsKey(primSide)) sideMap[primSide] = new List<string>();
                 sideMap[primSide].Add(newSide);
             }
-            // Paar: 2 + 2 Bauherren; "Alle": je einer von jedem Volk
+            // Pair: 2 + 2 builders; "All": one of every faction
             var porters = all ? new[] { porterA }.Concat(bs.Select(Porter)).ToList()
                               : new List<string> { porterA, porterA, Porter(b), Porter(b) };
             int[][] pos = { new[] { 1, 240 }, new[] { 1, 190 }, new[] { 80, 240 }, new[] { 80, 190 }, new[] { 160, 240 }, new[] { 160, 190 } };
@@ -1014,8 +1014,8 @@ static class FactionCombiner
         if (armee2) Log("  " + Pairs.Count + " Kombinationen angelegt.");
         PropagateSides(idx, outFiles, sideMap);
 
-        // Eine Sprachdatei pro Sprache, fuer die es eine lotr.str gibt (Patch bringt alle Sprachen mit).
-        // Das Spiel laedt nur "lang\<Spielsprache>*.big", die anderen Dateien stoeren nicht.
+        // One language file per language that has a lotr.str (the patch ships all languages).
+        // The game only loads "lang\<game language>*.big", the other files do no harm.
         var langs = FindAllStr(dir);
         foreach (var lg in langs)
         {
@@ -1036,7 +1036,7 @@ static class FactionCombiner
                 string a = StrValue(lg.Value, "INI:" + nd[1]) ?? nd[1].Substring(7);
                 string b = nd[2] == AllMarker ? (de ? "alle V\u00f6lker" : "all factions") : StrValue(lg.Value, "INI:" + nd[2]) ?? nd[2].Substring(7);
                 sb.Append("\r\nINI:" + nd[0] + "\r\n\"" + a + " + " + b + "\"\r\nEND\r\n");
-                // Ohne "SIDE:"-Text taucht das Volk nicht in der Armee-Liste auf (nur ueber Armee 2 erreichbar).
+                // Without a "SIDE:" string the faction does not show up in the army list (only reachable via Army 2).
                 if (!armee2) sb.Append("\r\nSIDE:" + nd[3] + "\r\n\"" + a + " + " + b + "\"\r\nEND\r\n");
             }
             langOut[Path.Combine(dir, "lang", lg.Key + Program.LangModSuffix)] = L1.GetBytes(st + sb.ToString());
@@ -1046,10 +1046,10 @@ static class FactionCombiner
         return langOut;
     }
 
-    // Alles, was am Side-Namen haengt, fuer die neuen Sides vom ersten Volk uebernehmen:
-    //  - CastleToUnpackForFaction (Burgen/Lager auf Festungskarten)
+    // Copy everything that depends on the side name from the first faction to the new sides:
+    //  - CastleToUnpackForFaction (castles/camps on fortress maps)
     //  - UsableFactions (Create-a-Hero)
-    //  - AIBase-Bloecke (Basisbauplaene der Gefechts-KI)
+    //  - AIBase blocks (base build plans of the skirmish AI)
     static void PropagateSides(Dictionary<string, KeyValuePair<string, BigArchive.Entry>> idx,
         Dictionary<string, byte[]> outFiles, Dictionary<string, List<string>> sideMap)
     {
@@ -1064,7 +1064,7 @@ static class FactionCombiner
             string text = Load(idx, outFiles, path);
             if (text == null) continue;
             bool hasC = text.IndexOf("CastleToUnpackForFaction", StringComparison.OrdinalIgnoreCase) >= 0;
-            // UsableFactions ist eine feste Aufzaehlung in game.dat - neue Sides sind dort ungueltig (Absturz).
+            // UsableFactions is a fixed enum in game.dat - new sides are invalid there (crash).
             bool hasU = false;
             bool hasA = text.IndexOf("AIBase", StringComparison.Ordinal) >= 0;
             if (!hasC && !hasU && !hasA) continue;
@@ -1144,7 +1144,7 @@ static class FactionCombiner
         return m.Success ? m.Groups[1].Value : null;
     }
 
-    // Heldenmenue: alles nach "Command_CreateAHeroReviveSlot" ersetzen durch GenericReviveSlot1..n + RadialBack
+    // Hero menu: replace everything after "Command_CreateAHeroReviveSlot" with GenericReviveSlot1..n + RadialBack
     static string ExtendHeroMenu(string cs, string setName, out int n)
     {
         n = 0; int count = 0;
@@ -1170,7 +1170,7 @@ static class FactionCombiner
         return result;
     }
 
-    // Sprache -> lotr.str aus dem jeweils letzten Archiv "lang\<Sprache>*.big" (das gewinnt im Spiel)
+    // Language -> lotr.str from the last archive "lang\<Language>*.big" (that one wins in the game)
     static Dictionary<string, byte[]> FindAllStr(string dir)
     {
         var res = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase);
@@ -1186,7 +1186,7 @@ static class FactionCombiner
             {
                 byte[] d = null;
                 try { d = BigArchive.ReadEntry(Path.Combine(lang, f), StrPath); } catch { }
-                // leere lotr.str = Sprache nutzt lotr.csf (z.B. Russisch) -> nicht anfassen
+                // empty lotr.str = language uses lotr.csf (e.g. Russian) -> leave it alone
                 if (d != null) { if (d.Length > 1000) res[n] = d; break; }
             }
         }
@@ -1199,7 +1199,7 @@ static class FactionCombiner
         string lang = Path.Combine(dir, "lang");
         if (!Directory.Exists(lang)) return null;
         var all = Directory.GetFiles(lang, "*.big").Select(Path.GetFileName).ToList();
-        // Sprache = Basisarchiv ohne "Audio"/"patch" im Namen, z.B. German.big
+        // Language = base archive without "Audio"/"patch" in its name, e.g. German.big
         var baseBig = all.FirstOrDefault(f => f.IndexOf("audio", StringComparison.OrdinalIgnoreCase) < 0
             && f.IndexOf("patch", StringComparison.OrdinalIgnoreCase) < 0 && !f.EndsWith("_Kommandopunkte.big", StringComparison.OrdinalIgnoreCase));
         if (baseBig == null) return null;
@@ -1215,7 +1215,7 @@ static class FactionCombiner
         return null;
     }
 
-    // Text eines Labels ersetzen (oder anhaengen, falls es fehlt)
+    // Replace the text of a label (or append it if missing)
     static string SetStr(string t, string label, string value)
     {
         var rx = new Regex(@"^(" + Regex.Escape(label) + @"[ \t]*\r?\n[ \t]*)""[^""]*""", RegexOptions.Multiline | RegexOptions.IgnoreCase);
@@ -1232,20 +1232,20 @@ static class FactionCombiner
     }
 }
 
-// ---------- game.dat-Patch: Handicap-Spalte -> "Armee 2" ----------
-// Reverse Engineering (game.dat von Patch 1.09 v3.01, MD5 siehe KnownMd5):
-//  0x83e253  fuellt pro Spielerzeile die Handicap-Liste (0, -5 ... -95 %)
-//            -> Haken bei 0x83e276: stattdessen "Keine" + die 6 Voelker; Eintragswert = -5 * Volksnummer
-//            (gueltiger Handicap-Wert, laeuft also unveraendert durch Menue, LAN und Spielstaende)
-//  0x6444be  loest beim Spielstart "Zufall"-Voelker auf (laeuft vor dem Anlegen der Spieler)
-//            -> Haken bei 0x64459e: Armee 1 + Armee 2 -> Kombi-Volk (GameSlot::setPlayerTemplate 0x800e33),
-//               Handicap immer auf 0 (Spieler-Platz: +0x18 Volk, +0x20 Handicap)
-// Neuer Code und Tabellen werden hinten an den letzten (ausfuehrbaren) PE-Abschnitt angehaengt.
+// ---------- game.dat patch: Handicap column -> "Army 2" ----------
+// Reverse engineering (game.dat of patch 1.09 v3.01, MD5 see KnownMd5):
+//  0x83e253  fills the handicap list for each player row (0, -5 ... -95 %)
+//            -> hook at 0x83e276: "None" + the 6 factions instead; entry value = -5 * faction index
+//            (a valid handicap value, so it passes unchanged through menu, LAN and save games)
+//  0x6444be  resolves "Random" factions at game start (runs before the players are created)
+//            -> hook at 0x64459e: Army 1 + Army 2 -> combined faction (GameSlot::setPlayerTemplate 0x800e33),
+//               handicap always reset to 0 (slot: +0x18 faction, +0x20 handicap)
+// New code and tables are appended to the last (executable) PE section.
 static class GameDatPatcher
 {
     const string KnownMd5 = "c05b449bac520862a259b62fe0ae0b2f";
     const string BackupName = "game.dat.kp-original";
-    const int AllCode = 1;   // Armee-2-Wert -5 = "Alle Voelker" (Volk 1 = FactionNeutral ist nie waehlbar)
+    const int AllCode = 1;   // Army 2 value -5 = "All factions" (faction 1 = FactionNeutral is never selectable)
 
     const uint HookPop = 0x83e276, PopBack = 0x83e2e0;
     const uint HookStart = 0x64459e, StartBack = 0x6447ac;
@@ -1253,8 +1253,8 @@ static class GameDatPatcher
     const uint GColors = 0xe022f4, GGameText = 0xdff0bc;
     static readonly byte[] OrigPop = { 0x8b, 0x0d, 0xf4, 0x22, 0xe0, 0x00 };
     static readonly byte[] OrigStart = { 0x8b, 0x73, 0x18, 0xe9, 0x06, 0x02, 0x00, 0x00 };
-    // Armee-Liste (0x8424e7) und Zufallsauswahl (0x6444be) pruefen beide "PlayableSide" (+0x151);
-    // dort zusaetzlich alle Kombi-Voelker (Index >= erstes Kombi-Volk) ueberspringen.
+    // Army list (0x8424e7) and random pick (0x6444be) both check "PlayableSide" (+0x151);
+    // additionally skip all combined factions there (index >= first combined faction).
     const uint HookList = 0x8426b2, ListSkip = 0x84272b, ListGo = 0x8426bb;
     const uint HookRand = 0x644546, RandSkip = 0x64455b, RandGo = 0x64454f;
     static readonly byte[] OrigList = { 0x80, 0xbe, 0x51, 0x01, 0x00, 0x00, 0x00, 0x74, 0x70 };
@@ -1266,14 +1266,14 @@ static class GameDatPatcher
             return BitConverter.ToString(m.ComputeHash(d)).Replace("-", "").ToLowerInvariant();
     }
 
-    // Gepatcht = Sprung statt Originalbefehl an beiden Haken
+    // Patched = jump instead of the original instruction at both hooks
     static bool IsPatched(byte[] d)
     {
         try { return d[VaToOff(d, HookPop)] == 0xe9 && d[VaToOff(d, HookStart)] == 0xe9; }
         catch { return false; }
     }
 
-    // Liefert die unveraenderte game.dat (aktuelle Datei oder Sicherung)
+    // Returns the unmodified game.dat (current file or backup)
     static byte[] Original(string dir, out string why)
     {
         why = null;
@@ -1327,10 +1327,10 @@ static class GameDatPatcher
         uint lRs = BitConverter.ToUInt32(d, last + 16), lRp = BitConverter.ToUInt32(d, last + 20);
         uint lCh = BitConverter.ToUInt32(d, last + 36);
         if ((lCh & 0x20000000) == 0) throw new Exception("Letzter Abschnitt von game.dat ist nicht ausfuehrbar.");
-        uint cOff = Align(Math.Max(lVs, lRs), secAlign);           // hinter allem, was der Abschnitt bisher belegt
+        uint cOff = Align(Math.Max(lVs, lRs), secAlign);           // after everything the section used so far
         for (long k = lRp + lRs; k < d.Length; k++) if (d[k] != 0) throw new Exception("game.dat hat Daten am Dateiende.");
         uint secVa = imageBase + lVa + cOff;
-        // --- Inhalt des neuen Abschnitts
+        // --- contents of the new code
         var code = new List<byte>();
         Func<uint> here = () => secVa + (uint)code.Count;
         Action<byte[]> emit = b => code.AddRange(b);
@@ -1340,7 +1340,7 @@ static class GameDatPatcher
         const int OffPop = 0x000, OffStart = 0x100, OffList = 0x180, OffRand = 0x1c0, OffEntries = 0x200, OffLabels = 0x280, OffTable = 0x400;
         uint entries = secVa + OffEntries, table = secVa + OffTable;
 
-        // CAVE_POP: Liste "Armee 2" fuellen (esi = &ComboBox der Zeile; ebx/edi frei)
+        // CAVE_POP: fill the "Army 2" list (esi = &combo box of the row; ebx/edi free)
         emit(new byte[] { 0x8b, 0x0d }); u32(GColors);            // mov ecx,[TheColors]
         emit(new byte[] { 0x6a, 0xff }); rel(0xe8, FnColor);       // push -1; call getColor
         emit(new byte[] { 0x8b, 0xf8 });                           // mov edi,eax
@@ -1358,11 +1358,11 @@ static class GameDatPatcher
         emit(new byte[] { 0x83, 0xc4, 0x18, 0x43, 0xeb, 0x00 });   // add esp,18; inc ebx; jmp loop
         code[code.Count - 1] = (byte)(loop - code.Count);
         code[jzPos] = (byte)(code.Count - (jzPos + 1));
-        rel(0xe9, PopBack);                                         // jmp zurueck
+        rel(0xe9, PopBack);                                         // jmp back
         if (code.Count > OffStart) throw new Exception("Code zu gross");
         while (code.Count < OffStart) code.Add(0xcc);
 
-        // CAVE_START: ebx = Spieler-Platz
+        // CAVE_START: ebx = player slot
         var skips = new List<int>();
         Action<byte> jcc = op => { code.Add(op); code.Add(0); skips.Add(code.Count - 1); };
         emit(new byte[] { 0x8b, 0x43, 0x20, 0x83, 0x63, 0x20, 0x00 }); // mov eax,[ebx+20]; and [ebx+20],0
@@ -1375,7 +1375,7 @@ static class GameDatPatcher
         emit(new byte[] { 0x3d, 0xff, 0, 0, 0 }); jcc(0x74);               // cmp eax,ff; je skip
         emit(new byte[] { 0x50, 0x8b, 0xcb }); rel(0xe8, FnSetTemplate);   // push eax; mov ecx,ebx; call setPlayerTemplate
         foreach (int s in skips) code[s] = (byte)(code.Count - (s + 1));
-        emit(new byte[] { 0x8b, 0x73, 0x18 }); rel(0xe9, StartBack);       // mov esi,[ebx+18]; jmp zurueck
+        emit(new byte[] { 0x8b, 0x73, 0x18 }); rel(0xe9, StartBack);       // mov esi,[ebx+18]; jmp back
 
         uint firstCombo = (uint)pairs.Select(p => ix(p[2])).Min();
         // CAVE_LIST: esi = Template, ebx = Index
@@ -1395,7 +1395,7 @@ static class GameDatPatcher
         if (code.Count > OffEntries) throw new Exception("Code zu gross");
         while (code.Count < OffEntries) code.Add(0);
 
-        // Eintraege der Liste: Label-Zeiger + Wert
+        // list entries: label pointer + value
         var labels = new List<KeyValuePair<string, int>> { new KeyValuePair<string, int>("APT:KPArmee2None", 0) };
         foreach (var f in FactionCombiner.BaseFactions) labels.Add(new KeyValuePair<string, int>("INI:" + f, -5 * ix(f)));
         labels.Add(new KeyValuePair<string, int>("APT:KPArmee2All", -5 * AllCode));
@@ -1411,7 +1411,7 @@ static class GameDatPatcher
         code.AddRange(lab);
         while (code.Count < OffTable) code.Add(0);
 
-        // Kombi-Tabelle [erstes Volk * n + zweites Volk] -> Kombi-Volk
+        // combo table [first faction * n + second faction] -> combined faction
         var t = Enumerable.Repeat((byte)0xff, n * n).ToArray();
         foreach (var p in pairs)
         {
@@ -1421,7 +1421,7 @@ static class GameDatPatcher
         }
         code.AddRange(t);
 
-        // --- an den letzten Abschnitt anhaengen
+        // --- append to the last section
         uint newRaw = cOff + Align((uint)code.Count, fileAlign);
         var outD = new byte[lRp + newRaw];
         Buffer.BlockCopy(d, 0, outD, 0, (int)Math.Min(d.Length, outD.Length));
@@ -1430,7 +1430,7 @@ static class GameDatPatcher
         PutU32(outD, last + 16, newRaw);                        // SizeOfRawData
         PutU32(outD, opt + 56, Align(lVa + cOff + (uint)code.Count, secAlign)); // SizeOfImage
 
-        // --- Haken setzen
+        // --- set the hooks
         Hook(outD, HookPop, OrigPop, secVa + OffPop);
         Hook(outD, HookStart, OrigStart, secVa + OffStart);
         Hook(outD, HookList, OrigList, secVa + OffList);

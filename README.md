@@ -1,75 +1,67 @@
-# BFME - Mixed Army (SuM2 Mod-Tool)
+# BFME - Mixed Army
 
-Kleines Windows-Tool für **Die Schlacht um Mittelerde II** (BFME2) mit Patch **BT2DC 1.09 v3.1**.
-*(English summary below.)*
+Small Windows tool for **The Battle for Middle-earth II** (BFME2) with patch **BT2DC 1.09 v3.1**.
 
-## Funktionen
+## Features
 
-- **Armee 2** – die Handicap-Spalte im Gefechtsmenü wird zur Spalte „Armee 2“.
-  Das zweite Volk bringt zwei eigene Bauherren mit; Festung, Helden und Zauberbuch kommen von der ersten Armee.
-  Funktioniert auch für Bots. Mit **„Alle Völker“** gibt es je einen Bauherrn von jedem Volk.
-- **Festungen unbegrenzt** – entfernt das Festungs-Limit von Patch 1.09.
-- **Truppenlimit** (Kommandopunkte) für die Kampagne, inklusive der Missionsskripte.
-  Im Gefecht gibt es dafür schon die eingebaute Regel „Kommandeurspunkte-Faktor“.
-- **Workshop-Export** – erzeugt die fertigen Dateien für einen Eintrag im BFME Workshop / All-in-One-Launcher,
-  ohne den Spielordner zu verändern.
+- **Army 2** – the Handicap column in the skirmish setup becomes an "Army 2" column.
+  The second faction adds two of its builders; fortress, heroes and spellbook come from the first army.
+  Works for bots too. **"All factions"** adds one builder of every faction.
+- **Unlimited fortresses** – removes the fortress limit introduced by patch 1.09.
+- **Troop limit** (command points) for the campaign, including the mission scripts.
+  In skirmish the game already has the built-in rule "Command Point Factor".
+- **Workshop export** – creates the finished files for a BFME Workshop / All-in-One Launcher entry
+  without touching the game folder.
 
-Namen der kombinierten Völker gibt es in 10 Sprachen (alle Patch-Sprachen außer Russisch).
+Names of the combined factions are localized in 10 languages (all patch languages except Russian,
+which uses a different string format).
 
-## Voraussetzungen
+## Requirements
 
-- SuM2 mit Patch BT2DC 1.09 v3.1 (z. B. über den BFME All-in-One-Launcher)
-- Für „Armee 2“: das **1.09 Singleplayer Addon** (`game.dat`, MD5 `c05b449bac520862a259b62fe0ae0b2f`).
-  Andere `game.dat`-Versionen werden erkannt und nicht angefasst; dann landen die Kombinationen als
-  eigene Völker in der Armee-Liste.
+- BFME2 with patch BT2DC 1.09 v3.1 (e.g. via the BFME All-in-One Launcher)
+- For "Army 2": the **1.09 Singleplayer Addon** (`game.dat`, MD5 `c05b449bac520862a259b62fe0ae0b2f`).
+  Other `game.dat` versions are detected and left alone; the combinations then appear as separate
+  factions in the army list instead.
 
-## Benutzung
+## Usage
 
-1. `SuM2_ModTool.exe` starten (fragt nach Administratorrechten, weil der Spielordner unter *Programme* liegt).
-2. Spielordner wählen (wird meist automatisch gefunden), Häkchen setzen, **Anwenden**.
-3. **Original wiederherstellen** entfernt alles wieder und stellt die `game.dat` aus der Sicherung her.
+1. Start `SuM2_ModTool.exe` (asks for administrator rights because the game folder is under *Program Files*).
+2. Pick the game folder (usually detected automatically), tick the options, click **Anwenden** (Apply).
+3. **Original wiederherstellen** (Restore original) removes everything and restores `game.dat` from the backup.
 
-Das Spiel muss beim Anwenden geschlossen sein.
+The game must be closed while applying. The tool's interface is in German.
 
-### Was verändert wird
+### What gets changed
 
-| Datei im Spielordner | Inhalt |
+| File in the game folder | Contents |
 |---|---|
-| `!!!_Kommandopunkte.big` | geänderte INI-Dateien und Karten (Override-Archiv, Originale bleiben unberührt) |
-| `lang\<Sprache>zzz_Kommandopunkte.big` | Namen und Texte |
-| `game.dat` | nur für „Armee 2“; Sicherung als `game.dat.kp-original` |
+| `!!!_Kommandopunkte.big` | modified INI files and maps (override archive, original files stay untouched) |
+| `lang\<Language>zzz_Kommandopunkte.big` | names and texts |
+| `game.dat` | only for "Army 2"; backup as `game.dat.kp-original` |
 
-### Hinweise
+### Notes
 
-- Im Workshop-Eintrag ist das Singleplayer Addon bereits enthalten – nicht zusätzlich aktivieren.
-- Nach einem Patch-Update neu anwenden bzw. neu exportieren.
-- Im Mehrspieler brauchen alle dieselben Dateien.
+- The workshop entry already contains the Singleplayer Addon – do not activate both.
+- Apply or export again after a patch update.
+- In multiplayer all players need the same files.
 
-## Bauen
+## Building
 
-Nur das .NET Framework 4 ist nötig (bei Windows dabei), kein Visual Studio:
+Only the .NET Framework 4 is needed (ships with Windows), no Visual Studio:
 
 ```powershell
 C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe -nologo -target:winexe -optimize -win32manifest:app.manifest -r:System.Windows.Forms.dll -r:System.Drawing.dll -out:SuM2_ModTool.exe SuM2_Kommandopunkte.cs
 ```
 
-Kommandozeile (ohne Fenster): `--apply`, `--remove`, `--export ZIELORDNER` mit Optionen
+Command line (no window): `--apply`, `--remove`, `--export TARGETDIR` with the options
 `--dir`, `--start`, `--max`, `--ai`, `--forts`, `--combos`, `--no-troops`.
 
-## Wie „Armee 2“ funktioniert
+## How "Army 2" works
 
-- Für jede Kombination aus erstem und zweitem Volk wird ein eigenes `PlayerTemplate` erzeugt
-  (Festung/Helden/Zauberbuch vom ersten Volk, Bauherren von beiden).
-- Ein kleiner Patch in `game.dat` füllt die Handicap-Liste mit den Völkern, blendet die Kombinationen in
-  der Armee-Liste und bei „Zufall“ aus und setzt beim Spielstart aus Armee 1 + Armee 2 die passende Kombination.
-
-## English summary
-
-Small Windows tool for BFME2 (patch BT2DC 1.09 v3.1): turns the skirmish *Handicap* column into
-**“Army 2”** (second faction adds two of its builders, “All factions” adds one builder of every faction,
-works for bots too), removes the 1.09 fortress limit, raises the campaign command point limit, and exports
-ready-made files for a BFME Workshop entry. “Army 2” patches `game.dat` and requires the 1.09 Singleplayer
-Addon version (MD5 `c05b449bac520862a259b62fe0ae0b2f`). “Restore original” undoes everything.
+- For every combination of first and second faction a separate `PlayerTemplate` is generated
+  (fortress/heroes/spellbook from the first faction, builders from both).
+- A small patch in `game.dat` fills the handicap list with the factions, hides the combinations from
+  the army list and from "Random", and at game start turns Army 1 + Army 2 into the matching combination.
 
 Not affiliated with EA or the BT2DC patch team. This repository contains only the tool's source code –
 no game files.
