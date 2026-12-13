@@ -1,4 +1,4 @@
-# SuM2 Mod-Tool
+# BFME - Mixed Army (SuM2 Mod-Tool)
 
 Kleines Windows-Tool für **Die Schlacht um Mittelerde II** (BFME2) mit Patch **BT2DC 1.09 v3.1**.
 *(English summary below.)*
