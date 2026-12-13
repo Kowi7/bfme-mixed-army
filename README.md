@@ -6,7 +6,7 @@ Small Windows tool for **The Battle for Middle-earth II** (BFME2) with patch **B
 
 - **Army 2** – the Handicap column in the skirmish setup becomes an "Army 2" column.
   The second faction adds two of its builders; fortress, heroes and spellbook come from the first army.
-  Works for bots too. **"All factions"** adds one builder of every faction.
+  **"All factions"** adds one builder of every faction. Human players only – bots keep their first army.
 - **Unlimited fortresses** – removes the fortress limit introduced by patch 1.09.
 - **Troop limit** (command points) for the campaign, including the mission scripts.
   In skirmish the game already has the built-in rule "Command Point Factor".
@@ -64,9 +64,10 @@ Command line (no window): `--apply`, `--remove`, `--export TARGETDIR` with the o
 ## How "Army 2" works
 
 - For every combination of first and second faction a separate `PlayerTemplate` is generated
-  (fortress/heroes/spellbook from the first faction, builders from both). It keeps the side of the first
-  faction, so everything the game looks up by side (skirmish AI, castles, Create-a-Hero) keeps working.
-  Bots therefore play like their first faction and do not use the extra builders.
+  (fortress/heroes/spellbook from the first faction, builders from both) with its own side; castle and
+  skirmish AI data of the first faction are copied to it.
+- Army 2 applies to human players only. Bots keep their first army, because the skirmish AI stays idle
+  with a combined faction.
 - A small patch in `game.dat` fills the handicap list with the factions, hides the combinations from
   the army list and from "Random", and at game start turns Army 1 + Army 2 into the matching combination.
 

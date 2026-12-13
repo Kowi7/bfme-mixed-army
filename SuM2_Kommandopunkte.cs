@@ -1033,17 +1033,14 @@ static class FactionCombiner
             t = SetKey(t, "InitialUpgrades", string.Join(" ", new[] { a }.Concat(bs).SelectMany(x => List(x, "InitialUpgrades")).Distinct()));
             t = SetKey(t, "IntrinsicSciencesMP", string.Join(" ", new[] { a }.Concat(bs).SelectMany(x => List(x, "IntrinsicSciencesMP")).Distinct()));
             t = SetKey(t, "DisplayName", "INI:" + id);
-            // Army 2 mode: keep the side of the first faction. Lots of data is looked up by side name
-            // (skirmish AI, castles, Create-a-Hero, and code in game.dat); with an own side a bot stays idle.
-            // Combined templates come after the originals, so "first template with side X" stays the original.
-            // Hiding from the army list is done by the game.dat patch (PlayableSide = No would make the game
-            // fall back to the first playable faction at game start).
-            // Legacy mode (visible combos): own side, because the army list shows each side only once and
-            // needs a "SIDE:<Side>" string.
+            // Own side per combination. Sharing the first faction's side makes the game reject the template
+            // at game start and fall back to the first playable faction (Men).
+            // Hiding from the army list is done by the game.dat patch (PlayableSide = No would also make the
+            // game fall back to the first playable faction).
+            string newSide = id.Substring("Faction".Length);
             string primSide = List(a, "Side").FirstOrDefault();
-            string newSide = armee2 && primSide != null ? primSide : id.Substring("Faction".Length);
-            if (!armee2) t = SetKey(t, "Side", newSide);
-            if (!armee2 && primSide != null)
+            t = SetKey(t, "Side", newSide);
+            if (primSide != null)
             {
                 if (!sideMap.ContainsKey(primSide)) sideMap[primSide] = new List<string>();
                 sideMap[primSide].Add(newSide);
@@ -1435,6 +1432,9 @@ static class GameDatPatcher
         var skips = new List<int>();
         Action<byte> jcc = op => { code.Add(op); code.Add(0); skips.Add(code.Count - 1); };
         emit(new byte[] { 0x8b, 0x43, 0x20, 0x83, 0x63, 0x20, 0x00 }); // mov eax,[ebx+20]; and [ebx+20],0
+        // Bots (slot state 2..5 = easy..brutal AI, 6 = human) keep their first army: the skirmish AI stays
+        // idle with a combined faction.
+        emit(new byte[] { 0x8b, 0x4b, 0x04, 0x83, 0xe9, 0x02, 0x83, 0xf9, 0x03 }); jcc(0x76); // mov ecx,[ebx+4]; sub ecx,2; cmp ecx,3; jbe skip
         emit(new byte[] { 0x8b, 0x4b, 0x18, 0x83, 0xf9, (byte)n }); jcc(0x73); // mov ecx,[ebx+18]; cmp ecx,n; jae skip
         emit(new byte[] { 0xf7, 0xd8, 0x85, 0xc0 }); jcc(0x7e);           // neg eax; test eax,eax; jle skip
         emit(new byte[] { 0x33, 0xd2, 0xbe, 5, 0, 0, 0, 0xf7, 0xf6, 0x85, 0xd2 }); jcc(0x75); // xor edx,edx; mov esi,5; div esi; test edx,edx; jnz skip
