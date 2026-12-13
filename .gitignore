@@ -1,0 +1,9 @@
+# Build-Ergebnis (als Release anbieten, nicht einchecken)
+*.exe
+*.pdb
+
+# Exportierte Workshop-Dateien: enthalten game.dat (EA) und Dateien des BT2DC-Patches
+Workshop/
+*.big
+game.dat
+game.dat.*
