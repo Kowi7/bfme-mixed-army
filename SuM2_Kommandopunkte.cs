@@ -194,10 +194,28 @@ static class Patcher
             if (Path.GetFullPath(export).TrimEnd('\\').Equals(Path.GetFullPath(dir).TrimEnd('\\'), StringComparison.OrdinalIgnoreCase))
                 throw new Exception("Der Export-Ordner darf nicht der Spielordner sein.");
             Directory.CreateDirectory(export);
-            foreach (var f in new[] { Path.Combine(export, Program.ModFile), Path.Combine(export, "game.dat") }) if (File.Exists(f)) File.Delete(f);
-            if (Directory.Exists(Path.Combine(export, "lang")))
-                foreach (var f in Directory.GetFiles(Path.Combine(export, "lang"), "*_Kommandopunkte.big")) File.Delete(f);
+            CleanExport(export);
         }
+        // Export: every feature gets its own archive so they can be separate workshop entries.
+        // Remember which feature produced which file; two features changing the same file would collide.
+        var featOwner = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var overlap = new List<string>();
+        Dictionary<string, byte[]> snap = null;
+        Action begin = () => snap = new Dictionary<string, byte[]>(outFilesRef[0], StringComparer.OrdinalIgnoreCase);
+        Action<string> end = feat =>
+        {
+            foreach (var kv in outFilesRef[0])
+            {
+                byte[] old;
+                if (!snap.TryGetValue(kv.Key, out old)) featOwner[kv.Key] = feat;
+                else if (!ReferenceEquals(old, kv.Value))
+                {
+                    string prev;
+                    if (featOwner.TryGetValue(kv.Key, out prev) && prev != feat) overlap.Add(kv.Key);
+                    featOwner[kv.Key] = feat;
+                }
+            }
+        };
         string modPath = Path.Combine(target, Program.ModFile);
 
         // Load order: the engine takes every file from the alphabetically first .big archive
@@ -214,9 +232,11 @@ static class Patcher
                 if (!fullIndex.ContainsKey(e.Name))
                     fullIndex[e.Name] = new KeyValuePair<string, BigArchive.Entry>(b, e);
         }
-        var outFiles = new Dictionary<string, byte[]>();
-        outFiles[SettingsPath] = Latin1.GetBytes(o.Serialize());
+        var outFiles = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase);
+        outFilesRef[0] = outFiles;
+        if (export == null) outFiles[SettingsPath] = Latin1.GetBytes(o.Serialize());
 
+        begin();
         if (o.Troops)
         {
             KeyValuePair<string, BigArchive.Entry> src;
@@ -252,6 +272,7 @@ static class Patcher
             }
             log("  " + mapsChanged + " Missionen angepasst (" + actions + " Skript-Aktionen)");
         }
+        end("Troops"); begin();
 
         if (o.Forts)
         {
@@ -279,6 +300,7 @@ static class Patcher
             }
             log("Festungen unbegrenzt: " + forts + " Limits entfernt");
         }
+        end("Forts"); begin();
 
         if (export == null) DeleteLangMods(dir);
         if (o.Combos)
@@ -293,24 +315,60 @@ static class Patcher
             else if (export == null) GameDatPatcher.Remove(dir, log);
             foreach (var lf in langFiles)
             {
-                string lp = Path.Combine(target, "lang", Path.GetFileName(lf.Key));
+                string ln = Path.GetFileName(lf.Key);
+                if (export != null) ln = ln.Substring(0, ln.Length - Program.LangModSuffix.Length) + ExportLangSuffix;
+                string lp = Path.Combine(target, "lang", ln);
                 Directory.CreateDirectory(Path.GetDirectoryName(lp));
                 BigArchive.Write(lp, new Dictionary<string, byte[]> { { FactionCombiner.StrPath, lf.Value } });
             }
         }
         else if (export == null) GameDatPatcher.Remove(dir, log);
 
+        end("Combos");
+        if (export != null)
+        {
+            if (overlap.Count > 0)
+            {
+                CleanExport(export);
+                throw new Exception("Diese Funktionen aendern dieselben Dateien und koennen nicht getrennt exportiert werden: "
+                    + string.Join(", ", overlap.Distinct().Take(5)) + ". Bitte einzeln exportieren.");
+            }
+            foreach (var g in outFiles.GroupBy(kv => featOwner[kv.Key]))
+                BigArchive.Write(Path.Combine(export, ExportArchives[g.Key]), g.ToDictionary(kv => kv.Key, kv => kv.Value));
+            WriteExportInfo(export, o, log);
+            return;
+        }
         try { BigArchive.Write(modPath, outFiles); }
         catch (IOException) { throw new Exception("Konnte " + Program.ModFile + " nicht schreiben. Laeuft das Spiel noch?"); }
-        if (export != null) { WriteExportInfo(export, o, log); return; }
         log("Fertig. Gilt ab dem naechsten Spielstart (laufende Missionen/Spielstaende behalten alte Werte).");
     }
 
+    // Removes only the files this tool creates in an export folder
+    static void CleanExport(string export)
+    {
+        foreach (var f in ExportArchives.Values.Concat(new[] { Program.ModFile, "game.dat", "README.txt", "LIESMICH.txt" }))
+            if (File.Exists(Path.Combine(export, f))) File.Delete(Path.Combine(export, f));
+        string lang = Path.Combine(export, "lang");
+        if (!Directory.Exists(lang)) return;
+        foreach (var f in Directory.GetFiles(lang, "*.big").Where(f => f.EndsWith("_Kommandopunkte.big", StringComparison.OrdinalIgnoreCase)
+                                                                  || f.EndsWith(ExportLangSuffix, StringComparison.OrdinalIgnoreCase)))
+            File.Delete(f);
+        if (!Directory.EnumerateFileSystemEntries(lang).Any()) Directory.Delete(lang);
+    }
+
+    // Archive names for the workshop export (one per feature, so each can be its own workshop entry)
+    static readonly Dictionary<string, string> ExportArchives = new Dictionary<string, string>
+    {
+        { "Troops", "!!!_CommandPoints.big" }, { "Forts", "!!!_UnlimitedFortresses.big" }, { "Combos", "!!!_MixedArmy.big" }
+    };
+    const string ExportLangSuffix = "zzz_MixedArmy.big";
+    static readonly Dictionary<string, byte[]>[] outFilesRef = new Dictionary<string, byte[]>[1];
+
     static void WriteExportInfo(string export, ModOptions o, Action<string> log)
     {
-        var files = new List<string> { Program.ModFile };
+        var files = ExportArchives.Values.Where(f => File.Exists(Path.Combine(export, f))).ToList();
         if (Directory.Exists(Path.Combine(export, "lang")))
-            files.AddRange(Directory.GetFiles(Path.Combine(export, "lang"), "*_Kommandopunkte.big").Select(f => "lang\\" + Path.GetFileName(f)));
+            files.AddRange(Directory.GetFiles(Path.Combine(export, "lang"), "*" + ExportLangSuffix).Select(f => "lang\\" + Path.GetFileName(f)));
         if (File.Exists(Path.Combine(export, "game.dat"))) files.Add("game.dat");
         var sb = new StringBuilder();
         sb.AppendLine("BFME - Mixed Army - workshop files");

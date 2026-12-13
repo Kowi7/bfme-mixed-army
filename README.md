@@ -39,6 +39,11 @@ The game must be closed while applying. The tool's interface is in German.
 | `lang\<Language>zzz_Kommandopunkte.big` | names and texts |
 | `game.dat` | only for "Army 2"; backup as `game.dat.kp-original` |
 
+The workshop export writes one archive per feature instead, so each can be its own workshop entry:
+`!!!_MixedArmy.big` (+ `lang\<Language>zzz_MixedArmy.big` and `game.dat`), `!!!_UnlimitedFortresses.big`,
+`!!!_CommandPoints.big`. Army 2 and unlimited fortresses both modify the fortress INI files, so they cannot
+be exported as two separate entries that are active at the same time.
+
 ### Notes
 
 - The workshop entry already contains the Singleplayer Addon – do not activate both.
