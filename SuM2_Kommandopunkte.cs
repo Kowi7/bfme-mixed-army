@@ -1107,15 +1107,17 @@ static class FactionCombiner
     // Copy everything that depends on the side name from the first faction to the new sides:
     //  - CastleToUnpackForFaction (castles/camps on fortress maps)
     //  - UsableFactions (Create-a-Hero)
-    //  - AIBase blocks (base build plans of the skirmish AI)
+    //  - Skirmish AI blocks keyed by side: AIBase (base build plans), AIDozerAssignment (which unit builds)
+    //    and ArmyDefinition (production/army AI - without it a bot with that side does nothing)
     static void PropagateSides(Dictionary<string, KeyValuePair<string, BigArchive.Entry>> idx,
         Dictionary<string, byte[]> outFiles, Dictionary<string, List<string>> sideMap)
     {
         if (sideMap.Count == 0) return;
         var rxCastle = new Regex(@"^([ \t]*CastleToUnpackForFaction[ \t]*=[ \t]*)(\w+)([^\r\n]*)(\r?\n)", RegexOptions.Multiline);
         var rxUsable = new Regex(@"^([ \t]*UsableFactions[ \t]*=)([^;/\r\n]*)", RegexOptions.Multiline);
-        var rxAiBase = new Regex(@"^AIBase[ \t]+\S+.*?^End[^\r\n]*", RegexOptions.Multiline | RegexOptions.Singleline);
-        int castles = 0, usable = 0, aibases = 0, files = 0;
+        // top-level blocks only: their "End" is at column 0, nested sub-blocks are indented
+        var rxAiBase = new Regex(@"^(AIBase|AIDozerAssignment|ArmyDefinition)[ \t]+(\S+).*?^End[^\r\n]*", RegexOptions.Multiline | RegexOptions.Singleline);
+        int castles = 0, usable = 0, aibases = 0, armies = 0, dozers = 0, files = 0;
         foreach (var path in idx.Keys.Where(k => k.StartsWith(@"data\ini\", StringComparison.OrdinalIgnoreCase)
                      && (k.EndsWith(".ini", StringComparison.OrdinalIgnoreCase) || k.EndsWith(".inc", StringComparison.OrdinalIgnoreCase))).ToList())
         {
@@ -1124,7 +1126,9 @@ static class FactionCombiner
             bool hasC = text.IndexOf("CastleToUnpackForFaction", StringComparison.OrdinalIgnoreCase) >= 0;
             // UsableFactions is a fixed enum in game.dat - new sides are invalid there (crash).
             bool hasU = false;
-            bool hasA = text.IndexOf("AIBase", StringComparison.Ordinal) >= 0;
+            bool hasA = text.IndexOf("AIBase", StringComparison.Ordinal) >= 0
+                     || text.IndexOf("AIDozerAssignment", StringComparison.Ordinal) >= 0
+                     || text.IndexOf("ArmyDefinition", StringComparison.Ordinal) >= 0;
             if (!hasC && !hasU && !hasA) continue;
             string orig = text;
             if (hasC)
@@ -1155,8 +1159,12 @@ static class FactionCombiner
                     if (!sm.Success || !sideMap.TryGetValue(sm.Groups[1].Value, out ns)) continue;
                     foreach (var s in ns)
                     {
-                        extra.Append("\r\n").Append(Regex.Replace(m.Value, @"^([ \t]*Side[ \t]*=[ \t]*)\w+", "${1}" + s, RegexOptions.Multiline)).Append("\r\n");
-                        aibases++;
+                        string blk = Regex.Replace(m.Value, @"^([ \t]*Side[ \t]*=[ \t]*)\w+", "${1}" + s, RegexOptions.Multiline);
+                        // AIBase names repeat in the original, the other two get a unique name to be safe
+                        if (m.Groups[1].Value != "AIBase")
+                            blk = m.Groups[1].Value + " " + m.Groups[2].Value + "_" + s + blk.Substring(m.Groups[1].Length + 1 + m.Groups[2].Length);
+                        extra.Append("\r\n").Append(blk).Append("\r\n");
+                        if (m.Groups[1].Value == "AIBase") aibases++; else if (m.Groups[1].Value == "ArmyDefinition") armies++; else dozers++;
                     }
                 }
                 if (extra.Length > 0) text += "\r\n; Kombinierte Voelker (Kommandopunkte-Tool)" + extra;
@@ -1164,7 +1172,7 @@ static class FactionCombiner
             if (!ReferenceEquals(text, orig) && text != orig) { outFiles[path] = L1.GetBytes(text); files++; }
         }
         Log("  Side-Daten uebernommen: " + castles + " Burg-Eintraege, "
-            + aibases + " KI-Basen (" + files + " Dateien).");
+            + aibases + " KI-Basen, " + armies + " KI-Armeen, " + dozers + " KI-Bauherren (" + files + " Dateien).");
     }
 
     static string Load(Dictionary<string, KeyValuePair<string, BigArchive.Entry>> idx, Dictionary<string, byte[]> outFiles, string path)
