@@ -41,8 +41,8 @@ The game must be closed while applying. The tool's interface is in German.
 
 The workshop export writes one archive per feature instead, so each can be its own workshop entry:
 `!!!_MixedArmy.big` (+ `lang\<Language>zzz_MixedArmy.big` and `game.dat`), `!!!_UnlimitedFortresses.big`,
-`!!!_CommandPoints.big`. Army 2 and unlimited fortresses both modify the fortress INI files, so they cannot
-be exported as two separate entries that are active at the same time.
+`!!!_CommandPoints.big`. If two features ever modify the same file, the export stops with a message
+instead of producing entries that override each other.
 
 ### Notes
 
@@ -64,7 +64,9 @@ Command line (no window): `--apply`, `--remove`, `--export TARGETDIR` with the o
 ## How "Army 2" works
 
 - For every combination of first and second faction a separate `PlayerTemplate` is generated
-  (fortress/heroes/spellbook from the first faction, builders from both).
+  (fortress/heroes/spellbook from the first faction, builders from both). It keeps the side of the first
+  faction, so everything the game looks up by side (skirmish AI, castles, Create-a-Hero) keeps working.
+  Bots therefore play like their first faction and do not use the extra builders.
 - A small patch in `game.dat` fills the handicap list with the factions, hides the combinations from
   the army list and from "Random", and at game start turns Army 1 + Army 2 into the matching combination.
 

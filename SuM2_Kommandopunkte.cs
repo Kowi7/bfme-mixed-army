@@ -1033,14 +1033,17 @@ static class FactionCombiner
             t = SetKey(t, "InitialUpgrades", string.Join(" ", new[] { a }.Concat(bs).SelectMany(x => List(x, "InitialUpgrades")).Distinct()));
             t = SetKey(t, "IntrinsicSciencesMP", string.Join(" ", new[] { a }.Concat(bs).SelectMany(x => List(x, "IntrinsicSciencesMP")).Distinct()));
             t = SetKey(t, "DisplayName", "INI:" + id);
-            // Own side: the old skirmish list (game.dat 0x8474c7) keeps only ONE entry per side
-            // and shows it only if a "SIDE:<Side>" string exists.
-            string newSide = id.Substring("Faction".Length);
-            string primSide = List(a, "Side").FirstOrDefault();
-            t = SetKey(t, "Side", newSide);
+            // Army 2 mode: keep the side of the first faction. Lots of data is looked up by side name
+            // (skirmish AI, castles, Create-a-Hero, and code in game.dat); with an own side a bot stays idle.
+            // Combined templates come after the originals, so "first template with side X" stays the original.
             // Hiding from the army list is done by the game.dat patch (PlayableSide = No would make the game
             // fall back to the first playable faction at game start).
-            if (primSide != null)
+            // Legacy mode (visible combos): own side, because the army list shows each side only once and
+            // needs a "SIDE:<Side>" string.
+            string primSide = List(a, "Side").FirstOrDefault();
+            string newSide = armee2 && primSide != null ? primSide : id.Substring("Faction".Length);
+            if (!armee2) t = SetKey(t, "Side", newSide);
+            if (!armee2 && primSide != null)
             {
                 if (!sideMap.ContainsKey(primSide)) sideMap[primSide] = new List<string>();
                 sideMap[primSide].Add(newSide);
