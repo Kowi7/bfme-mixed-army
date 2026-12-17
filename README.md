@@ -28,7 +28,7 @@ which uses a different string format).
 
 ## Usage
 
-1. Start `SuM2_ModTool.exe` (asks for administrator rights because the game folder is under *Program Files*).
+1. Start `BFME_MixedArmy.exe` (asks for administrator rights because the game folder is under *Program Files*).
 2. Pick the game folder (usually detected automatically), tick the options, click **Anwenden** (Apply).
 3. **Original wiederherstellen** (Restore original) removes everything and restores `game.dat` from the backup.
 
@@ -58,7 +58,7 @@ instead of producing entries that override each other.
 Only the .NET Framework 4 is needed (ships with Windows), no Visual Studio:
 
 ```powershell
-C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe -nologo -target:winexe -optimize -win32manifest:app.manifest -r:System.Windows.Forms.dll -r:System.Drawing.dll -out:SuM2_ModTool.exe SuM2_Kommandopunkte.cs
+C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe -nologo -target:winexe -optimize -win32manifest:app.manifest -r:System.Windows.Forms.dll -r:System.Drawing.dll -out:BFME_MixedArmy.exe MixedArmy.cs
 ```
 
 Command line (no window): `--apply`, `--remove`, `--export TARGETDIR` with the options

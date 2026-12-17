@@ -1,8 +1,8 @@
-# Build-Ergebnis (als Release anbieten, nicht einchecken)
+# Build output (offered as a release asset, not checked in)
 *.exe
 *.pdb
 
-# Exportierte Workshop-Dateien: enthalten game.dat (EA) und Dateien des BT2DC-Patches
+# Exported workshop files: contain game.dat (EA) and files of the BT2DC patch
 Workshop/
 *.big
 game.dat
