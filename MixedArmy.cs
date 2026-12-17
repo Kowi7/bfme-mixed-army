@@ -4,9 +4,11 @@
 //  - Unlimited fortresses
 //  - "Army 2" column in skirmish (replaces Handicap): the second faction adds two of its builders,
 //    "All factions" adds one builder of every faction
-// Game data goes into a separate override archive "!!!_Kommandopunkte.big" plus language files in lang\.
+// Game data goes into a separate override archive "!!!_MixedArmyTool.big" plus language files in lang\.
 // For "Army 2" game.dat is patched as well (only the known 1.09 Singleplayer Addon version;
-// backup as game.dat.kp-original). "Restore original" undoes everything.
+// backup as game.dat.mixedarmy-original). "Restore original" undoes everything.
+// Files of versions before 1.4.0 (!!!_Kommandopunkte.big, *zzz_Kommandopunkte.big, game.dat.kp-original)
+// are still recognized and replaced.
 //
 // Command line (no window):  --apply [--dir PATH] [--start N] [--max N] [--ai] [--forts] [--combos] [--no-troops]
 //                            --remove [--dir PATH]
@@ -63,9 +65,28 @@ class ModOptions
 
 static class Program
 {
-    public const string ModFile = "!!!_Kommandopunkte.big";
+    public const string ModFile = "!!!_MixedArmyTool.big";
     // In the lang folder the alphabetically LAST file wins -> "zzz" instead of "!!!"
-    public const string LangModSuffix = "zzz_Kommandopunkte.big";
+    public const string LangModSuffix = "zzz_MixedArmyTool.big";
+    // Names used before 1.4.0; still recognized so older installs can be updated and removed
+    public const string LegacyModFile = "!!!_Kommandopunkte.big";
+    public const string LegacyLangModSuffix = "zzz_Kommandopunkte.big";
+
+    // Own archive in the game folder or lang folder (current or old name)
+    public static bool IsOwnArchive(string file)
+    {
+        string n = Path.GetFileName(file);
+        return n.Equals(ModFile, StringComparison.OrdinalIgnoreCase) || n.Equals(LegacyModFile, StringComparison.OrdinalIgnoreCase)
+            || n.EndsWith(LangModSuffix, StringComparison.OrdinalIgnoreCase) || n.EndsWith(LegacyLangModSuffix, StringComparison.OrdinalIgnoreCase);
+    }
+
+    // Installed archive: current name, else the old one, else null
+    public static string InstalledModFile(string dir)
+    {
+        foreach (var f in new[] { ModFile, LegacyModFile })
+            if (File.Exists(Path.Combine(dir, f))) return Path.Combine(dir, f);
+        return null;
+    }
 
     [STAThread]
     static int Main(string[] args)
@@ -114,7 +135,8 @@ static class Program
 static class Patcher
 {
     const string IniPath = "data\\ini\\gamedata.ini";
-    const string SettingsPath = "data\\kommandopunkte-tool\\einstellungen.txt";
+    const string SettingsPath = "data\\mixed-army-tool\\settings.txt";
+    const string LegacySettingsPath = "data\\kommandopunkte-tool\\einstellungen.txt";
     static readonly Encoding Latin1 = Encoding.GetEncoding(28591);
 
     public static bool SkipRunCheck;
@@ -140,11 +162,11 @@ static class Patcher
     // Saved settings of the currently installed changes (null = nothing installed)
     public static ModOptions ReadInstalled(string dir)
     {
-        string p = Path.Combine(dir, Program.ModFile);
-        if (!File.Exists(p)) return null;
+        string p = Program.InstalledModFile(dir);
+        if (p == null) return null;
         try
         {
-            var d = BigArchive.ReadEntry(p, SettingsPath);
+            var d = BigArchive.ReadEntry(p, SettingsPath) ?? BigArchive.ReadEntry(p, LegacySettingsPath);
             if (d != null) return ModOptions.Parse(Latin1.GetString(d));
             // older version without settings file: read values from gamedata.ini
             var ini = BigArchive.ReadEntry(p, IniPath);
@@ -167,14 +189,16 @@ static class Patcher
         if (GameRunning()) throw new Exception("Das Spiel laeuft noch. Bitte komplett beenden.");
         DeleteLangMods(dir);
         GameDatPatcher.Remove(dir, log);
-        string p = Path.Combine(dir, Program.ModFile);
-        if (File.Exists(p))
+        bool any = false;
+        foreach (var f in new[] { Program.ModFile, Program.LegacyModFile })
         {
+            string p = Path.Combine(dir, f);
+            if (!File.Exists(p)) continue;
             try { File.Delete(p); }
             catch (IOException) { throw new Exception("Datei ist gesperrt. Bitte das Spiel komplett beenden."); }
-            log("Entfernt. Das Spiel nutzt wieder die Originalwerte.");
+            any = true;
         }
-        else log("Es war nichts installiert.");
+        log(any ? "Entfernt. Das Spiel nutzt wieder die Originalwerte." : "Es war nichts installiert.");
     }
 
     // export != null: do not touch the game folder, write the finished files into this folder instead
@@ -220,7 +244,7 @@ static class Patcher
 
         // Load order: the engine takes every file from the alphabetically first .big archive
         var bigs = Directory.GetFiles(dir, "*.big")
-            .Where(f => !string.Equals(Path.GetFileName(f), Program.ModFile, StringComparison.OrdinalIgnoreCase))
+            .Where(f => !Program.IsOwnArchive(f))
             .OrderBy(f => Path.GetFileName(f).ToLowerInvariant(), StringComparer.Ordinal)
             .ToList();
         var fullIndex = new Dictionary<string, KeyValuePair<string, BigArchive.Entry>>(StringComparer.OrdinalIgnoreCase);
@@ -294,7 +318,7 @@ static class Patcher
                     string obj = owner == null ? "" : owner.Groups[1].Value;
                     if (!Regex.IsMatch(obj, @"(Fortress|Citadel)$", RegexOptions.IgnoreCase)) return m.Value;
                     cnt++;
-                    return m.Groups[1].Value + "; MaxSimultaneousOfType entfernt (Kommandopunkte-Tool): " + m.Value.Trim();
+                    return m.Groups[1].Value + "; MaxSimultaneousOfType entfernt (Mixed Army tool): " + m.Value.Trim();
                 });
                 if (cnt > 0) { outFiles[kv.Value.Value.Name] = Latin1.GetBytes(patched); forts += cnt; }
             }
@@ -338,7 +362,13 @@ static class Patcher
             WriteExportInfo(export, o, log);
             return;
         }
-        try { BigArchive.Write(modPath, outFiles); }
+        try
+        {
+            BigArchive.Write(modPath, outFiles);
+            // archive of a version before 1.4.0 would override the new one (sorts first)
+            string legacy = Path.Combine(dir, Program.LegacyModFile);
+            if (File.Exists(legacy)) { File.Delete(legacy); log("  Alte Datei " + Program.LegacyModFile + " ersetzt."); }
+        }
         catch (IOException) { throw new Exception("Konnte " + Program.ModFile + " nicht schreiben. Laeuft das Spiel noch?"); }
         log("Fertig. Gilt ab dem naechsten Spielstart (laufende Missionen/Spielstaende behalten alte Werte).");
     }
@@ -346,11 +376,11 @@ static class Patcher
     // Removes only the files this tool creates in an export folder
     static void CleanExport(string export)
     {
-        foreach (var f in ExportArchives.Values.Concat(new[] { Program.ModFile, "game.dat", "README.txt", "LIESMICH.txt" }))
+        foreach (var f in ExportArchives.Values.Concat(new[] { Program.ModFile, Program.LegacyModFile, "game.dat", "README.txt", "LIESMICH.txt" }))
             if (File.Exists(Path.Combine(export, f))) File.Delete(Path.Combine(export, f));
         string lang = Path.Combine(export, "lang");
         if (!Directory.Exists(lang)) return;
-        foreach (var f in Directory.GetFiles(lang, "*.big").Where(f => f.EndsWith("_Kommandopunkte.big", StringComparison.OrdinalIgnoreCase)
+        foreach (var f in Directory.GetFiles(lang, "*.big").Where(f => Program.IsOwnArchive(f)
                                                                   || f.EndsWith(ExportLangSuffix, StringComparison.OrdinalIgnoreCase)))
             File.Delete(f);
         if (!Directory.EnumerateFileSystemEntries(lang).Any()) Directory.Delete(lang);
@@ -404,7 +434,7 @@ static class Patcher
     {
         string lang = Path.Combine(dir, "lang");
         if (!Directory.Exists(lang)) return;
-        foreach (var f in Directory.GetFiles(lang, "*_Kommandopunkte.big"))
+        foreach (var f in Directory.GetFiles(lang, "*.big").Where(Program.IsOwnArchive))
         {
             try { File.Delete(f); }
             catch (IOException) { throw new Exception("Datei " + f + " ist gesperrt. Bitte das Spiel komplett beenden."); }
@@ -582,7 +612,7 @@ class MainForm : Form
         if (busy) return;
         bool ok = Patcher.IsGameDir(Dir);
         bool running = Patcher.GameRunning();
-        bool installed = ok && File.Exists(Path.Combine(Dir, Program.ModFile));
+        bool installed = ok && Program.InstalledModFile(Dir) != null;
         btnApply.Enabled = ok && !running;
         btnRemove.Enabled = ok && !running && installed;
         btnExport.Enabled = ok;
@@ -1055,7 +1085,7 @@ static class FactionCombiner
             for (int k = 0; k < porters.Count && k < pos.Length; k++)
                 units += "\tStartingUnit" + k + " = " + porters[k] + "\r\n\tStartingUnitOffset" + k + " = X:" + pos[k][0] + " Y:" + pos[k][1] + " Z:0\r\n";
             t = Regex.Replace(t, @"^(PlayerTemplate[ \t]+)" + c[0] + @"\b([^\r\n]*\r?\n)", m => m.Groups[1].Value + id + m.Groups[2].Value + units, RegexOptions.Multiline);
-            sbPt.Append("\r\n; Kombiniertes Volk (Kommandopunkte-Tool)\r\n").Append(t).Append("\r\n");
+            sbPt.Append("\r\n; Kombiniertes Volk (Mixed Army tool)\r\n").Append(t).Append("\r\n");
 
             string nameA = StrValue(str, "INI:" + c[0]) ?? c[0].Substring(7);
             string nameB = all ? "alle V\u00f6lker" : StrValue(str, "INI:" + c[1]) ?? c[1].Substring(7);
@@ -1173,7 +1203,7 @@ static class FactionCombiner
                         if (m.Groups[1].Value == "AIBase") aibases++; else if (m.Groups[1].Value == "ArmyDefinition") armies++; else dozers++;
                     }
                 }
-                if (extra.Length > 0) text += "\r\n; Kombinierte Voelker (Kommandopunkte-Tool)" + extra;
+                if (extra.Length > 0) text += "\r\n; Kombinierte Voelker (Mixed Army tool)" + extra;
             }
             if (!ReferenceEquals(text, orig) && text != orig) { outFiles[path] = L1.GetBytes(text); files++; }
         }
@@ -1205,7 +1235,7 @@ static class FactionCombiner
             var sd = rxSide.Match(m.Value);
             if (sd.Success && !armyBySide.ContainsKey(sd.Groups[2].Value)) armyBySide[sd.Groups[2].Value] = m;   // the game keeps the first one
         }
-        var sb = new StringBuilder("\r\n; Army 2: skirmish AI army per combined faction (Kommandopunkte-Tool)\r\n");
+        var sb = new StringBuilder("\r\n; Army 2: skirmish AI army per combined faction (Mixed Army tool)\r\n");
         int count = 0;
         var rxMember = new Regex(@"^[ \t]+ArmyMemberDefinition[ \t]+\S+.*?^[ \t]+End[^\r\n]*\r?\n", RegexOptions.Multiline | RegexOptions.Singleline);
         var rxPct = new Regex(@"^([ \t]*PercentageOfArmyPhase\d[ \t]*=[ \t]*)([0-9.]+)", RegexOptions.Multiline);
@@ -1286,7 +1316,7 @@ static class FactionCombiner
             if (!basesBySide.ContainsKey(sd.Groups[1].Value)) basesBySide[sd.Groups[1].Value] = new List<string>();
             if (!basesBySide[sd.Groups[1].Value].Contains(mp.Groups[1].Value)) basesBySide[sd.Groups[1].Value].Add(mp.Groups[1].Value);
         }
-        var sb = new StringBuilder("\r\n; Army 2: AI base plans per combined faction (Kommandopunkte-Tool)\r\n");
+        var sb = new StringBuilder("\r\n; Army 2: AI base plans per combined faction (Mixed Army tool)\r\n");
         int files = 0, swapped = 0, total = 0;
         foreach (var c in combos)
         {
@@ -1544,7 +1574,7 @@ static class FactionCombiner
         string lang = Path.Combine(dir, "lang");
         if (!Directory.Exists(lang)) return res;
         var all = Directory.GetFiles(lang, "*.big").Select(Path.GetFileName)
-            .Where(f => !f.EndsWith("_Kommandopunkte.big", StringComparison.OrdinalIgnoreCase)).ToList();
+            .Where(f => !Program.IsOwnArchive(f)).ToList();
         var names = new[] { "English", "German", "French", "Spanish", "Italian", "Dutch", "Swedish", "Norwegian", "Polish", "Russian", "Turkish", "Czech", "Hungarian", "Finnish", "Danish", "Portuguese", "Brazilian", "Chinese", "Korean", "Japanese", "Greek" };
         foreach (var n in names)
         {
@@ -1568,11 +1598,11 @@ static class FactionCombiner
         var all = Directory.GetFiles(lang, "*.big").Select(Path.GetFileName).ToList();
         // Language = base archive without "Audio"/"patch" in its name, e.g. German.big
         var baseBig = all.FirstOrDefault(f => f.IndexOf("audio", StringComparison.OrdinalIgnoreCase) < 0
-            && f.IndexOf("patch", StringComparison.OrdinalIgnoreCase) < 0 && !f.EndsWith("_Kommandopunkte.big", StringComparison.OrdinalIgnoreCase));
+            && f.IndexOf("patch", StringComparison.OrdinalIgnoreCase) < 0 && !Program.IsOwnArchive(f));
         if (baseBig == null) return null;
         langPrefix = Path.GetFileNameWithoutExtension(baseBig);
         string prefix = langPrefix;
-        foreach (var f in all.Where(f => f.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) && !f.EndsWith("_Kommandopunkte.big", StringComparison.OrdinalIgnoreCase))
+        foreach (var f in all.Where(f => f.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) && !Program.IsOwnArchive(f))
                              .OrderByDescending(f => f.ToLowerInvariant(), StringComparer.Ordinal))
         {
             byte[] d = null;
@@ -1618,7 +1648,16 @@ static class FactionCombiner
 static class GameDatPatcher
 {
     const string KnownMd5 = "c05b449bac520862a259b62fe0ae0b2f";
-    const string BackupName = "game.dat.kp-original";
+    const string BackupName = "game.dat.mixedarmy-original";
+    const string LegacyBackupName = "game.dat.kp-original";   // before 1.4.0
+
+    // Path of the backup; a backup with the old name is renamed first
+    static string BackupPath(string dir)
+    {
+        string bk = Path.Combine(dir, BackupName), old = Path.Combine(dir, LegacyBackupName);
+        if (!File.Exists(bk) && File.Exists(old)) File.Move(old, bk);
+        return bk;
+    }
     const int AllCode = 1;   // Army 2 value -5 = "All factions" (faction 1 = FactionNeutral is never selectable)
 
     const uint HookPop = 0x83e276, PopBack = 0x83e2e0;
@@ -1673,7 +1712,9 @@ static class GameDatPatcher
         byte[] d = File.ReadAllBytes(gd);
         if (IsPatched(d))
         {
+            // read only (also used by the export, which must not change the game folder)
             string bk = Path.Combine(dir, BackupName);
+            if (!File.Exists(bk)) bk = Path.Combine(dir, LegacyBackupName);
             if (!File.Exists(bk)) { why = "Sicherung " + BackupName + " fehlt"; return null; }
             d = File.ReadAllBytes(bk);
         }
@@ -1685,7 +1726,7 @@ static class GameDatPatcher
 
     public static void Remove(string dir, Action<string> log)
     {
-        string gd = Path.Combine(dir, "game.dat"), bk = Path.Combine(dir, BackupName);
+        string gd = Path.Combine(dir, "game.dat"), bk = BackupPath(dir);
         if (!File.Exists(gd) || !IsPatched(File.ReadAllBytes(gd))) return;
         if (!File.Exists(bk)) throw new Exception("game.dat ist gepatcht, aber die Sicherung " + BackupName + " fehlt.");
         File.Copy(bk, gd, true);
@@ -1697,7 +1738,7 @@ static class GameDatPatcher
         string why;
         byte[] orig = Original(dir, out why);
         if (orig == null) throw new Exception("game.dat kann nicht gepatcht werden: " + why);
-        string gd = outPath ?? Path.Combine(dir, "game.dat"), bk = Path.Combine(dir, BackupName);
+        string gd = outPath ?? Path.Combine(dir, "game.dat"), bk = outPath == null ? BackupPath(dir) : null;
         if (outPath == null && !IsPatched(File.ReadAllBytes(gd))) File.WriteAllBytes(bk, orig);
 
         int n = order.Count;

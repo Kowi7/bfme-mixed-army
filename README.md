@@ -38,9 +38,9 @@ The game must be closed while applying. The tool's interface is in German.
 
 | File in the game folder | Contents |
 |---|---|
-| `!!!_Kommandopunkte.big` | modified INI files and maps (override archive, original files stay untouched) |
-| `lang\<Language>zzz_Kommandopunkte.big` | names and texts |
-| `game.dat` | only for "Army 2"; backup as `game.dat.kp-original` |
+| `!!!_MixedArmyTool.big` | modified INI files and maps (override archive, original files stay untouched) |
+| `lang\<Language>zzz_MixedArmyTool.big` | names and texts |
+| `game.dat` | only for "Army 2"; backup as `game.dat.mixedarmy-original` |
 
 The workshop export writes one archive per feature instead, so each can be its own workshop entry:
 `!!!_MixedArmy.big` (+ `lang\<Language>zzz_MixedArmy.big` and `game.dat`), `!!!_UnlimitedFortresses.big`,
